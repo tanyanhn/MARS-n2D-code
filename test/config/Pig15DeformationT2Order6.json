@@ -19,15 +19,15 @@
       "lo": [0.0, 0.0],
       "hi": [1.0, 1.0],
       "aimOrder": 6,
-      "hLCoefficient": 0.75,
-      "rTiny": 0.05,
+      "hLCoefficient": 0.8,
+      "rTiny": 0.01,
       "nGrid": 3
   },
   "curvature_adaption": {
       "curvUsed": true,
       "rCMin": 0.001,
       "rhoMin": 1.0,
-      "rhoMax": 1e6
+      "rhoMax": 1e5
   },
   "plot": {
       "plotOutput": 0,
