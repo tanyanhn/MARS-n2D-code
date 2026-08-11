@@ -11,7 +11,7 @@ endif()
 
 set(LIST_TEST testPolynomial TestCutCell TestInterfaceGraph TestMARSn2D
               RootFindingAuditCorpus RootMultiplicityGeometry
-              RootSeedLocalization)
+              RootSeedLocalization RootCandidateCertificate)
 foreach(test ${LIST_TEST})
   message(STATUS "test ${test}")
   add_executable(${test} ${test}.cpp)

@@ -32,7 +32,7 @@ returned to geometry code.
 ```sh
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure \
-  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization)$'
+  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate)$'
 ```
 
 `testPolynomial` includes synthetic success/failure cases and a polynomial
@@ -77,6 +77,19 @@ and an odd multiple root. It rejects an even-root interval with equal endpoint
 signs, so the prototype does not replace same-side multiple-root analysis or
 candidate geometry. It is a test scaffold rather than Brent's method and is not
 called by production code.
+
+`RootCandidateCertificate` is a separate test-only contract between candidate
+geometry and local scalar refinement. A query/candidate key carries root
+identity across the call, while an interval and isolation class distinguish an
+isolated sign change, an isolated even contact, an unresolved cluster, and a
+nonisolated degeneracy. The acceptance prototype separately reports stale or
+wrong identity, interval escape, scalar failure, residual mismatch, and
+geometry-postcondition failure. It accepts neither a competing zero with a
+small residual nor an arbitrary zero of a coincident function. A controlled
+even-contact result is accepted, while another same-sign candidate retains its
+structured secant domain failure. This contract consumes upstream isolation
+evidence; it does not generate candidates or certify that a sampling algorithm
+found every root.
 
 A deterministic resolution sweep holds the left root at `0.5001`, varies nine
 root separations from `1e-5` through `1e-1`, and varies zero through six
@@ -137,10 +150,10 @@ Run the short geometry tests in both production modes with CSV auditing off:
 
 ```sh
 ctest --test-dir build --output-on-failure \
-  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization)$'
+  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate)$'
 MARS_ROOT_STRATEGY=hybrid \
   ctest --test-dir build --output-on-failure \
-    -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization)$'
+    -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate)$'
 ```
 
 ## Collect audit CSV files
@@ -253,6 +266,11 @@ planning, not portable performance claims:
   roots. Restricting the expected domain to a single candidate root removes
   those wrong-root successes but leaves 16/380 and 101/380 structured domain
   failures; candidate isolation and local convergence remain separate duties;
+- the four-case candidate-certificate contract accepts a matching simple root
+  and a controlled even contact, rejects a residual-successful competing root,
+  and distinguishes wrong identity, ambiguity, nonisolation, scalar/domain
+  failure, tolerance mismatch, geometry mismatch, and invalid intervals. It is
+  an interface test, not a production isolator or a completeness certificate;
 - 12 alternating pairs: `TestCutCell` hybrid median was 2.39% slower and
   `TestInterfaceGraph` differed by 0.07%, so neither short test demonstrated an
   end-to-end speedup;
