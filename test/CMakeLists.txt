@@ -35,6 +35,13 @@ endforeach(test)
 
 target_link_libraries(RootSeedLocalization GSL::gsl GSL::gslcblas)
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(
+  NAME RootStoppingAuditAnalysis
+  COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/test_analyze_root_stopping.py
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # set(LIST_TEST TestCurveFactory TestBA TestIT TestFL TestIT)
 set(LIST_TEST)
 foreach(test ${LIST_TEST})

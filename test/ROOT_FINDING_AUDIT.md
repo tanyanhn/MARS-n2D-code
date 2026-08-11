@@ -32,7 +32,7 @@ returned to geometry code.
 ```sh
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure \
-  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate)$'
+  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate|RootStoppingAuditAnalysis)$'
 ```
 
 `testPolynomial` includes synthetic success/failure cases and a polynomial
@@ -215,10 +215,10 @@ Run the short geometry tests in both production modes with CSV auditing off:
 
 ```sh
 ctest --test-dir build --output-on-failure \
-  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate)$'
+  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate|RootStoppingAuditAnalysis)$'
 MARS_ROOT_STRATEGY=hybrid \
   ctest --test-dir build --output-on-failure \
-    -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate)$'
+    -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate|RootStoppingAuditAnalysis)$'
 ```
 
 ## Collect audit CSV files
@@ -266,6 +266,61 @@ diagnostics:
 These are candidate filters, not proofs of multiplicity or geometric
 degeneracy. Exact follow-up requires derivative-order checks and the original
 geometry.
+
+## Audit finite-precision stopping against the recorded corpus
+
+`analyze_root_stopping.py` reconstructs each recorded binary64 coefficient and
+returned parameter exactly, then refines the root locally from the legacy
+return with 80-digit decimal arithmetic. The command used for the complete
+four-file corpus asserts both the expected row count and complete local
+refinement:
+
+```sh
+python3 test/analyze_root_stopping.py \
+  --expect-rows 120192 --require-complete-reference \
+  "$audit_dir/cutcell.csv" \
+  "$audit_dir/interface-graph.csv" \
+  "$audit_dir/mars-selected-hybrid.csv" \
+  "$audit_dir/xor-area.csv"
+```
+
+This is a local scalar audit, not a global root-isolation proof. Starting from
+the legacy return deliberately asks how each recorded successful return relates
+to that local polynomial root; it cannot establish that the caller selected the
+intended geometric candidate. “Exact residual” in the report means decimal
+evaluation of the polynomial formed by the recorded binary64 coefficients. The
+binary64 Horner floor is a standard roundoff model, not a claim that every
+shadow method used precisely that evaluation path. The normalized `1e-8`
+parameter threshold is a reporting value rather than a production geometry
+tolerance, and ULP counts near a zero return can be enormous without implying a
+large absolute error.
+
+On the saved 120,192-row corpus, all local references refined successfully.
+Every reported successful result met the requested residual when the recorded
+binary64 polynomial was reevaluated in decimal arithmetic: 120,192 legacy,
+120,184 shadow Newton, 120,191 endpoint secant, 120,126 local secant, and
+120,192 hybrid returns. The local reference lay just outside the recorded
+expected domain in 19 cases: 18 curve-comparison calls and one horizontal
+xor-area call. The maximum excess was `1.69637e-8` of the domain width; these
+are boundary-resolution observations, not evidence that a general domain
+guarantee has been proved.
+
+Relative to the local reference, the legacy and hybrid returns exceeded the
+report-only `1e-8` normalized parameter threshold in 1,446 and 9,837 cases,
+respectively. Almost all came from point location (1,443 legacy and 9,834
+hybrid); no grid-line/spline return exceeded it. The overall normalized
+parameter p99/max were `2.13053e-8`/`2.92354e-5` for legacy and
+`2.8314e-7`/`2.51459e-5` for hybrid. This separation between residual success
+and parameter agreement is consistent with the controlled stopping-pressure
+tests, but the CSV does not contain a geometry-space postcondition, CutCell
+classification certificate, or candidate identity from which topology
+correctness could be inferred.
+
+For 67,688 legacy and 54,204 hybrid returns, the exact reconstructed residual
+was already at or below the standard binary64 Horner roundoff bound; the same
+counts fell within the corresponding first-order parameter-floor model. These
+counts describe a modelled finite-precision floor. They do not rank algorithms
+and do not supersede the existing geometry regression or end-to-end timing.
 
 ## Replay the real root workload
 
