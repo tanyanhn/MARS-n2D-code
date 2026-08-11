@@ -245,8 +245,9 @@ planning, not portable performance claims:
   pass, raw secant measured `46.33--47.12 ns/call`, the conservative protected
   prototype `197.84--198.29 ns/call`, and GSL Brent `98.90--99.40 ns/call`.
   Thus the tested protections repair the one observed failure but cost more on
-  this simple-root corpus; these kernel timings do not rank all algorithms or
-  imply end-to-end MARS performance;
+  this endpoint-sign-changing corpus, which has no screened multiple-root
+  candidates; these kernel timings do not rank all algorithms or imply
+  end-to-end MARS performance;
 - two 380-pair controlled attraction-basin scans show 192/380 and 94/380
   residual successes at competing roots when the full domain contains several
   roots. Restricting the expected domain to a single candidate root removes
