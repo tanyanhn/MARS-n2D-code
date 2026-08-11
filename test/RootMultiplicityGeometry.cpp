@@ -139,6 +139,79 @@ bool geometryAwareAccepts(const ScalarRootResult& result,
          evidence.isolatedCandidate &&
          std::abs(evidence.geometricResidual) <= evidence.geometricTolerance;
 }
+
+Real decreasingPolynomialRoot(int evenMultiplicity, Real constant, Real lower,
+                              Real upper) {
+  const auto polynomial = [=](Real ratio) {
+    return std::pow(ratio, evenMultiplicity) +
+           std::pow(ratio, evenMultiplicity - 1) - constant;
+  };
+  Real lowerValue = polynomial(lower);
+  Real upperValue = polynomial(upper);
+  REQUIRE(lowerValue >= 0);
+  REQUIRE(upperValue <= 0);
+  if (lowerValue == 0) return lower;
+  if (upperValue == 0) return upper;
+  for (int iteration = 0; iteration < 100; ++iteration) {
+    const Real middle = 0.5 * (lower + upper);
+    const Real middleValue = polynomial(middle);
+    if (middleValue > 0)
+      lower = middle;
+    else
+      upper = middle;
+  }
+  return 0.5 * (lower + upper);
+}
+
+struct EvenModelRatioAssessment {
+  bool reachesGenericConvergenceRegion = false;
+  bool hitsExceptionalRatio = false;
+  int modelIterations = 0;
+  Real terminalRatio = std::numeric_limits<Real>::quiet_NaN();
+};
+
+EvenModelRatioAssessment assessEvenMonomialRatio(int evenMultiplicity,
+                                                 Real initialRatio) {
+  REQUIRE(evenMultiplicity >= 2);
+  REQUIRE(evenMultiplicity % 2 == 0);
+  const Real negativeFixedPoint =
+      decreasingPolynomialRoot(evenMultiplicity, 1, -2, -1);
+  const Real mapsToSymmetry =
+      decreasingPolynomialRoot(evenMultiplicity, 2, -2, negativeFixedPoint);
+  const auto approximatelyEqual = [](Real lhs, Real rhs) {
+    return std::abs(lhs - rhs) <=
+           1e-12 * std::max(Real{1}, std::max(std::abs(lhs), std::abs(rhs)));
+  };
+  const auto exceptional = [&](Real ratio) {
+    return approximatelyEqual(ratio, -1) || approximatelyEqual(ratio, 0) ||
+           approximatelyEqual(ratio, 1) ||
+           approximatelyEqual(ratio, negativeFixedPoint) ||
+           approximatelyEqual(ratio, mapsToSymmetry);
+  };
+  const auto inTransitionSet = [&](Real ratio) {
+    return (ratio > mapsToSymmetry && ratio < negativeFixedPoint) ||
+           (ratio > negativeFixedPoint && ratio < -1);
+  };
+
+  Real ratio = initialRatio;
+  for (int iteration = 0; iteration < 100; ++iteration) {
+    if (exceptional(ratio))
+      return EvenModelRatioAssessment{false, true, iteration, ratio};
+    if (!inTransitionSet(ratio))
+      return EvenModelRatioAssessment{true, false, iteration, ratio};
+
+    const Real denominator = 1 - std::pow(ratio, evenMultiplicity);
+    if (denominator == 0)
+      return EvenModelRatioAssessment{false, true, iteration, ratio};
+    ratio = (1 - std::pow(ratio, evenMultiplicity - 1)) / denominator;
+  }
+  return EvenModelRatioAssessment{false, false, 100, ratio};
+}
+
+auto shiftedMonomial(Real root, int multiplicity) {
+  return
+      [=](Real parameter) { return std::pow(parameter - root, multiplicity); };
+}
 }  // namespace
 
 TEST_CASE("Spline-line contacts have coefficient-proven multiplicity",
@@ -537,4 +610,194 @@ TEST_CASE("Test-side combined acceptance rejects residual-only false success",
   const GeometryRootAcceptance weakParameterEvidence{
       0.9, 1e-8, std::abs(tangentGap()(multipleRoot.x)), 1e-12, true};
   REQUIRE_FALSE(geometryAwareAccepts(multipleRoot, weakParameterEvidence));
+}
+
+TEST_CASE("Paper-guided same-side ratios keep multiple-root iterates in domain",
+          "[RootFinding][MultiplicityGeometry][InitialRatio][Domain]") {
+  // The paper writes k0=(x1-alpha)/(x0-alpha).  Choosing 0<k0<1 and
+  // sufficiently small root-relative errors is a local sufficient condition
+  // for convergence at any finite multiple root.  Here the exact monomial
+  // model lets us test the parameter-domain consequence without claiming that
+  // alpha or its multiplicity is already known by production geometry code.
+  struct Case {
+    Real root;
+    Real outerError;
+    int multiplicity;
+  };
+  const std::vector<Case> cases{
+      {0, 0.2, 2}, {0, 0.2, 3}, {0.5, 0.1, 2}, {0.5, -0.1, 3}, {1, -0.2, 4}};
+
+  for (const auto& testCase : cases) {
+    constexpr Real initialRatio = 0.5;
+    const Real x0 = testCase.root + testCase.outerError;
+    const Real x1 = testCase.root + initialRatio * testCase.outerError;
+    INFO("root=" << testCase.root << ", multiplicity=" << testCase.multiplicity
+                 << ", x0=" << x0 << ", x1=" << x1);
+    REQUIRE((x1 - testCase.root) / (x0 - testCase.root) ==
+            Catch::Approx(initialRatio));
+
+    ScalarRootOptions options;
+    options.residualTolerance = 1e-18;
+    options.maxIterations = 300;
+    options.enforceDomain = true;
+    options.lowerBound = 0;
+    options.upperBound = 1;
+    options.recordTrace = true;
+    const auto result = secantResult(
+        shiftedMonomial(testCase.root, testCase.multiplicity), x0, x1, options);
+    INFO("status=" << scalarRootStatusName(result.status)
+                   << ", iterations=" << result.iterations << ", x=" << result.x
+                   << ", fx=" << result.fx);
+    REQUIRE(result.converged());
+    REQUIRE(result.status != ScalarRootStatus::OutsideDomain);
+    REQUIRE(result.x >= options.lowerBound);
+    REQUIRE(result.x <= options.upperBound);
+    for (const auto& iteration : result.trace) {
+      REQUIRE(iteration.x >= options.lowerBound);
+      REQUIRE(iteration.x <= options.upperBound);
+    }
+  }
+}
+
+TEST_CASE(
+    "Even monomial nonconvergence is confined to model ratio exceptions",
+    "[RootFinding][MultiplicityGeometry][InitialRatio][FailureBoundary]") {
+  // For f=(x-alpha)^(2m), the paper gives an if-and-only-if model
+  // characterization after iterating h(k).  This test implements that ratio
+  // analysis for the double root.  The characterization must not be promoted
+  // to a necessary condition for a general perturbed smooth function.
+  constexpr Real root = 0.5;
+  constexpr Real initialError = 0.01;
+  const Real negativeFixedPoint = -(1 + std::sqrt(5.0)) / 2;
+  const std::vector<Real> genericRatios{0.5, -0.5, -1.4, -1.7, -2.5};
+
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-18;
+  options.maxIterations = 300;
+  options.enforceDomain = true;
+  options.lowerBound = 0;
+  options.upperBound = 1;
+
+  for (const Real ratio : genericRatios) {
+    const auto assessment = assessEvenMonomialRatio(2, ratio);
+    INFO("ratio=" << ratio << ", terminal=" << assessment.terminalRatio
+                  << ", model iterations=" << assessment.modelIterations);
+    REQUIRE(assessment.reachesGenericConvergenceRegion);
+    REQUIRE_FALSE(assessment.hitsExceptionalRatio);
+    const auto result =
+        secantResult(shiftedMonomial(root, 2), root + initialError,
+                     root + ratio * initialError, options);
+    REQUIRE(result.converged());
+    REQUIRE(result.status != ScalarRootStatus::OutsideDomain);
+  }
+
+  const auto divergentAssessment =
+      assessEvenMonomialRatio(2, negativeFixedPoint);
+  REQUIRE(divergentAssessment.hitsExceptionalRatio);
+  const auto divergent =
+      secantResult(shiftedMonomial(root, 2), root + initialError,
+                   root + negativeFixedPoint * initialError, options);
+  REQUIRE_FALSE(divergent.converged());
+  REQUIRE(divergent.status == ScalarRootStatus::OutsideDomain);
+
+  const auto symmetricAssessment = assessEvenMonomialRatio(2, -1);
+  REQUIRE(symmetricAssessment.hitsExceptionalRatio);
+  const auto symmetric =
+      secantResult(shiftedMonomial(root, 2), root + initialError,
+                   root - initialError, options);
+  REQUIRE_FALSE(symmetric.converged());
+  REQUIRE(symmetric.status == ScalarRootStatus::SecantDenominatorTooSmall);
+
+  const auto mapsToSymmetryAssessment = assessEvenMonomialRatio(2, -2);
+  REQUIRE(mapsToSymmetryAssessment.hitsExceptionalRatio);
+  const auto mapsToSymmetry =
+      secantResult(shiftedMonomial(root, 2), root + initialError,
+                   root - 2 * initialError, options);
+  REQUIRE_FALSE(mapsToSymmetry.converged());
+  REQUIRE(mapsToSymmetry.status == ScalarRootStatus::SecantDenominatorTooSmall);
+}
+
+TEST_CASE("Odd multiple roots distinguish theorem exclusions from failures",
+          "[RootFinding][MultiplicityGeometry][InitialRatio][OddRoot]") {
+  // For odd multiplicity, every fixed k0 outside {-1,0,1} is covered by the
+  // paper's local sufficient condition.  The excluded value k0=-1 reaches
+  // the root in one secant step for the exact odd monomial; it is excluded by
+  // the paper's non-termination hypothesis, not classified as divergence.
+  constexpr Real root = 0.5;
+  constexpr Real initialError = 0.01;
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-18;
+  options.maxIterations = 300;
+  options.enforceDomain = true;
+  options.lowerBound = 0;
+  options.upperBound = 1;
+
+  for (const Real ratio : {-3.0, -1.7, -0.5, 0.5, 2.0}) {
+    const auto result =
+        secantResult(shiftedMonomial(root, 3), root + initialError,
+                     root + ratio * initialError, options);
+    INFO("ratio=" << ratio << ", status=" << scalarRootStatusName(result.status)
+                  << ", iterations=" << result.iterations);
+    REQUIRE(result.converged());
+    REQUIRE(result.status != ScalarRootStatus::OutsideDomain);
+  }
+
+  const auto finiteTermination =
+      secantResult(shiftedMonomial(root, 3), root + initialError,
+                   root - initialError, options);
+  REQUIRE(finiteTermination.converged());
+  REQUIRE(finiteTermination.iterations == 1);
+  REQUIRE(finiteTermination.x == Catch::Approx(root));
+}
+
+TEST_CASE("Recorded endpoint overshoot is a simple-root localization issue",
+          "[RootFinding][InitialRatio][RecordedOvershoot]") {
+  // This is the only strict-domain failure of the endpoint-secant strategy in
+  // the 120192-call audit corpus.  Its root is simple, so the multiple-root
+  // exceptional-ratio characterization does not explain the failure.  The
+  // full segment endpoints are not a certified near-root pair; a test-only
+  // pair localized on one side of the known reference root stays in-domain.
+  const Polynomial<4, Real> polynomial{
+      -1.44800046752990851928e-06, 0.0155187050594431663608,
+      -14.0574862296960070296, 276.565767559580990564};
+  constexpr Real lowerBound = 0;
+  constexpr Real upperBound = 0.000561269596850459120616;
+  constexpr Real referenceRoot = 0.000102873946068592325145;
+  REQUIRE(std::abs(polynomial(referenceRoot)) <= 1e-20);
+  REQUIRE(std::abs(derivativeAt(polynomial, 1, referenceRoot)) >= 1e-3L);
+
+  ScalarRootOptions options;
+  options.residualTolerance = 2e-16;
+  options.maxIterations = 200;
+  options.enforceDomain = true;
+  options.lowerBound = lowerBound;
+  options.upperBound = upperBound;
+  options.recordTrace = true;
+
+  const auto endpoints =
+      secantRootResult(polynomial, lowerBound, upperBound, options);
+  REQUIRE_FALSE(endpoints.converged());
+  REQUIRE(endpoints.status == ScalarRootStatus::OutsideDomain);
+  const Real endpointRatio =
+      (upperBound - referenceRoot) / (lowerBound - referenceRoot);
+  REQUIRE(endpointRatio < -4);
+
+  const Real outerError = 0.1 * (upperBound - referenceRoot);
+  constexpr Real localRatio = 0.5;
+  const Real localX0 = referenceRoot + outerError;
+  const Real localX1 = referenceRoot + localRatio * outerError;
+  REQUIRE((localX1 - referenceRoot) / (localX0 - referenceRoot) ==
+          Catch::Approx(localRatio));
+  const auto localized =
+      secantRootResult(polynomial, localX0, localX1, options);
+  INFO("localized status=" << scalarRootStatusName(localized.status)
+                           << ", iterations=" << localized.iterations
+                           << ", x=" << localized.x << ", fx=" << localized.fx);
+  REQUIRE(localized.converged());
+  REQUIRE(localized.status != ScalarRootStatus::OutsideDomain);
+  REQUIRE(std::abs(localized.x - referenceRoot) <= 1e-14);
+  for (const auto& iteration : localized.trace) {
+    REQUIRE(iteration.x >= lowerBound);
+    REQUIRE(iteration.x <= upperBound);
+  }
 }
