@@ -180,3 +180,68 @@ TEST_CASE("Secant outcomes distinguish multiplicity and symmetric tangency",
   REQUIRE(std::abs(tangentDistanceResult.x - contactParameter) >
           std::abs(transverseDistanceResult.x - contactParameter));
 }
+
+TEST_CASE("Nearest-point branch switching requires a local branch interval",
+          "[RootFinding][ScalarReduction][BranchSwitch]") {
+  // This models two already-detected candidate segments whose nearest points
+  // to (u,0) are (-a,0) and (a,0).  The minimum of the two squared-distance
+  // branches is continuous but is not differentiable where the active branch
+  // switches.  It is an interface test for scalar reduction, not a general
+  // curve/curve candidate detector.
+  constexpr Real branchOffset = 0.5;
+  const auto leftBranch = [=](Real u) {
+    const Real distance = u + branchOffset;
+    return 0.5 * distance * distance;
+  };
+  const auto rightBranch = [=](Real u) {
+    const Real distance = u - branchOffset;
+    return 0.5 * distance * distance;
+  };
+  const auto reducedDistance = [&](Real u) {
+    return std::min(leftBranch(u), rightBranch(u));
+  };
+
+  constexpr Real finiteDifferenceStep = 1e-6;
+  const Real switchValue = reducedDistance(0);
+  const Real leftSlope =
+      (switchValue - reducedDistance(-finiteDifferenceStep)) /
+      finiteDifferenceStep;
+  const Real rightSlope =
+      (reducedDistance(finiteDifferenceStep) - switchValue) /
+      finiteDifferenceStep;
+  REQUIRE(std::abs(reducedDistance(-finiteDifferenceStep) -
+                   reducedDistance(finiteDifferenceStep)) <= 1e-15);
+  REQUIRE(leftSlope > 0.49);
+  REQUIRE(rightSlope < -0.49);
+
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-14;
+  options.maxIterations = 100;
+  options.enforceDomain = true;
+  options.lowerBound = -1;
+  options.upperBound = 1;
+
+  const auto crossBranch = secantResult(reducedDistance, -0.9, 0.9, options);
+  REQUIRE_FALSE(crossBranch.converged());
+  REQUIRE(crossBranch.status == ScalarRootStatus::SecantDenominatorTooSmall);
+  REQUIRE(crossBranch.iterations == 0);
+
+  ScalarRootOptions leftOptions = options;
+  leftOptions.upperBound = 0;
+  const auto leftRoot = secantResult(reducedDistance, -0.9, -0.7, leftOptions);
+  INFO("left branch status=" << scalarRootStatusName(leftRoot.status)
+                             << ", iterations=" << leftRoot.iterations
+                             << ", x=" << leftRoot.x << ", fx=" << leftRoot.fx);
+  REQUIRE(leftRoot.converged());
+  REQUIRE(std::abs(leftRoot.x + branchOffset) <= 2e-7);
+
+  ScalarRootOptions rightOptions = options;
+  rightOptions.lowerBound = 0;
+  const auto rightRoot = secantResult(reducedDistance, 0.7, 0.9, rightOptions);
+  INFO("right branch status=" << scalarRootStatusName(rightRoot.status)
+                              << ", iterations=" << rightRoot.iterations
+                              << ", x=" << rightRoot.x
+                              << ", fx=" << rightRoot.fx);
+  REQUIRE(rightRoot.converged());
+  REQUIRE(std::abs(rightRoot.x - branchOffset) <= 2e-7);
+}
