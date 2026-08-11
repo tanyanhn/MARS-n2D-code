@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "Core/Curve.h"
@@ -57,6 +59,85 @@ Polynomial<4, Real> thirdOrderGap() {
   return Polynomial<4, Real>{
       -contactParameter * contactParameter * contactParameter,
       3 * contactParameter * contactParameter, -3 * contactParameter, 1};
+}
+
+Polynomial<4, Point> linearSegment(const Point& start, const Point& delta) {
+  Polynomial<4, Point> segment;
+  segment[0] = start;
+  segment[1] = delta;
+  segment[2] = Point{0, 0};
+  segment[3] = Point{0, 0};
+  return segment;
+}
+
+Curve<2, 4> branchSwitchTarget() {
+  // A continuous three-piece arch.  For query points on y=0 near x=0,
+  // the closest point switches between the lower endpoints of its two
+  // vertical pieces; the top piece remains farther away.
+  std::vector<Real> knots{0, 1, 2, 3};
+  std::vector<Polynomial<4, Point>> segments{
+      linearSegment(Point{-0.5, 0}, Point{0, 1}),
+      linearSegment(Point{-0.5, 1}, Point{1, 0}),
+      linearSegment(Point{0.5, 1}, Point{0, -1})};
+  return Curve<2, 4>(std::move(knots), std::move(segments));
+}
+
+struct PiecewiseClosestPoint {
+  Real halfSquaredDistance = std::numeric_limits<Real>::infinity();
+  std::size_t piece = 0;
+  Real localParameter = 0;
+};
+
+PiecewiseClosestPoint closestPointOnLinearPieces(const Curve<2, 4>& curve,
+                                                 const Point& query) {
+  PiecewiseClosestPoint result;
+  const auto& knots = curve.getKnots();
+  const auto& segments = curve.getPolys();
+  for (std::size_t piece = 0; piece < segments.size(); ++piece) {
+    const Real length = knots[piece + 1] - knots[piece];
+    const Point start = segments[piece](0);
+    const Point delta = segments[piece](length) - start;
+    const Real denominator = dot(delta, delta);
+    const Real fraction = std::max(
+        Real{0}, std::min(Real{1}, dot(query - start, delta) / denominator));
+    const Point difference = query - (start + delta * fraction);
+    const Real halfSquaredDistance = 0.5 * dot(difference, difference);
+    if (halfSquaredDistance < result.halfSquaredDistance) {
+      result =
+          PiecewiseClosestPoint{halfSquaredDistance, piece, fraction * length};
+    }
+  }
+  return result;
+}
+
+Curve<2, 4> twoPieceGraph(Real firstSlope, Real secondSlope) {
+  std::vector<Real> knots{0, 1, 2};
+  std::vector<Polynomial<4, Point>> segments{
+      linearSegment(Point{0, 0}, Point{1, firstSlope}),
+      linearSegment(Point{1, firstSlope}, Point{1, secondSlope})};
+  return Curve<2, 4>(std::move(knots), std::move(segments));
+}
+
+struct GeometryRootAcceptance {
+  Real candidateIntervalWidth = std::numeric_limits<Real>::infinity();
+  Real parameterTolerance = 0;
+  Real geometricResidual = std::numeric_limits<Real>::infinity();
+  Real geometricTolerance = 0;
+  bool isolatedCandidate = false;
+};
+
+bool geometryAwareAccepts(const ScalarRootResult& result,
+                          const GeometryRootAcceptance& evidence) {
+  const bool smallRecordedStep =
+      !result.trace.empty() &&
+      std::abs(result.trace.back().step) <= evidence.parameterTolerance;
+  const bool parameterSettled =
+      evidence.candidateIntervalWidth <= evidence.parameterTolerance ||
+      smallRecordedStep;
+  return result.converged() && std::isfinite(result.x) &&
+         std::isfinite(result.fx) && parameterSettled &&
+         evidence.isolatedCandidate &&
+         std::abs(evidence.geometricResidual) <= evidence.geometricTolerance;
 }
 }  // namespace
 
@@ -315,4 +396,145 @@ TEST_CASE("Coincident spline and line produce a non-isolated zero set",
   REQUIRE(arbitraryRoot.iterations == 0);
   REQUIRE(zeroGap(0.25) == 0);
   REQUIRE(zeroGap(0.75) == 0);
+}
+
+TEST_CASE("Piecewise spline nearest-point reduction exposes a branch switch",
+          "[RootFinding][ScalarReduction][PiecewiseBranchSwitch]") {
+  // Candidate generation is deliberately out of scope: this test starts with
+  // an actual piecewise Curve whose three candidate pieces are already known.
+  // The closest-point calculation below is test-only and exact for its linear
+  // pieces; it is not a general curve/curve intersector.
+  const auto target = branchSwitchTarget();
+  REQUIRE(norm(target(1) - Point{-0.5, 1}) <= 1e-15);
+  REQUIRE(norm(target(2) - Point{0.5, 1}) <= 1e-15);
+
+  const auto queryPoint = [](Real parameter) {
+    return Point{-1 + 2 * parameter, 0};
+  };
+  const auto reducedDistance = [&](Real parameter) {
+    return closestPointOnLinearPieces(target, queryPoint(parameter))
+        .halfSquaredDistance;
+  };
+
+  constexpr Real switchParameter = 0.5;
+  constexpr Real finiteDifferenceStep = 1e-6;
+  const auto leftOfSwitch = closestPointOnLinearPieces(
+      target, queryPoint(switchParameter - finiteDifferenceStep));
+  const auto rightOfSwitch = closestPointOnLinearPieces(
+      target, queryPoint(switchParameter + finiteDifferenceStep));
+  REQUIRE(leftOfSwitch.piece == 0);
+  REQUIRE(rightOfSwitch.piece == 2);
+  REQUIRE(std::abs(leftOfSwitch.halfSquaredDistance -
+                   rightOfSwitch.halfSquaredDistance) <= 1e-15);
+
+  const Real switchValue = reducedDistance(switchParameter);
+  const Real leftSlope =
+      (switchValue - reducedDistance(switchParameter - finiteDifferenceStep)) /
+      finiteDifferenceStep;
+  const Real rightSlope =
+      (reducedDistance(switchParameter + finiteDifferenceStep) - switchValue) /
+      finiteDifferenceStep;
+  REQUIRE(leftSlope > 0.99);
+  REQUIRE(rightSlope < -0.99);
+
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-14;
+  options.maxIterations = 100;
+  options.enforceDomain = true;
+  options.lowerBound = 0;
+  options.upperBound = 1;
+
+  const auto crossBranch = secantResult(reducedDistance, 0.1, 0.9, options);
+  REQUIRE_FALSE(crossBranch.converged());
+  REQUIRE(crossBranch.status == ScalarRootStatus::SecantDenominatorTooSmall);
+  REQUIRE(crossBranch.iterations == 0);
+
+  ScalarRootOptions leftOptions = options;
+  leftOptions.upperBound = switchParameter;
+  const auto leftRoot = secantResult(reducedDistance, 0.05, 0.15, leftOptions);
+  REQUIRE(leftRoot.converged());
+  REQUIRE(std::abs(leftRoot.x - 0.25) <= 2e-7);
+
+  ScalarRootOptions rightOptions = options;
+  rightOptions.lowerBound = switchParameter;
+  const auto rightRoot =
+      secantResult(reducedDistance, 0.85, 0.95, rightOptions);
+  REQUIRE(rightRoot.converged());
+  REQUIRE(std::abs(rightRoot.x - 0.75) <= 2e-7);
+}
+
+TEST_CASE("Local overlap and near coincidence need geometric classification",
+          "[RootFinding][MultiplicityGeometry][Degeneracy]") {
+  const auto baseline = twoPieceGraph(0, 0);
+  const auto locallyOverlapping = twoPieceGraph(0, 1e-4);
+  REQUIRE_FALSE(baseline.equal(locallyOverlapping, 1e-10));
+
+  const auto firstPieceGap = getComp(locallyOverlapping.getPolys()[0], 1) -
+                             getComp(baseline.getPolys()[0], 1);
+  const auto secondPieceGap = getComp(locallyOverlapping.getPolys()[1], 1) -
+                              getComp(baseline.getPolys()[1], 1);
+  REQUIRE(firstPieceGap(0.25) == 0);
+  REQUIRE(firstPieceGap(0.75) == 0);
+  REQUIRE(secondPieceGap(0) == 0);
+  REQUIRE(secondPieceGap(0.5) > 0);
+
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-12;
+  const auto localOverlapResult =
+      secantRootResult(firstPieceGap, 0.2, 0.8, options);
+  REQUIRE(localOverlapResult.converged());
+  REQUIRE(localOverlapResult.iterations == 0);
+  REQUIRE(firstPieceGap(0.4) == 0);
+  REQUIRE(firstPieceGap(0.6) == 0);
+
+  constexpr Real nearOffset = 1e-14;
+  const Polynomial<4, Real> nearCoincidentGap{nearOffset, 0, 0, 0};
+  const auto toleranceLevelResult =
+      secantRootResult(nearCoincidentGap, 0.2, 0.8, options);
+  REQUIRE(toleranceLevelResult.converged());
+  REQUIRE(toleranceLevelResult.iterations == 0);
+
+  ScalarRootOptions strictOptions = options;
+  strictOptions.residualTolerance = 1e-16;
+  const auto strictResult =
+      secantRootResult(nearCoincidentGap, 0.2, 0.8, strictOptions);
+  REQUIRE_FALSE(strictResult.converged());
+  REQUIRE(strictResult.status == ScalarRootStatus::SecantDenominatorTooSmall);
+}
+
+TEST_CASE("Test-side combined acceptance rejects residual-only false success",
+          "[RootFinding][MultiplicityGeometry][StoppingCriterion]") {
+  // This is a postcondition prototype for future geometry code.  It combines
+  // scalar convergence with parameter localization, a geometry-space check,
+  // and prior isolation classification without changing the production root
+  // solver or its default strategy.
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-12;
+  options.maxIterations = 100;
+  options.recordTrace = true;
+
+  const auto valid = secantRootResult(simpleGap(), 0.05, 0.95, options);
+  const GeometryRootAcceptance validEvidence{
+      1e-13, 1e-12, std::abs(simpleGap()(valid.x)), 1e-12, true};
+  REQUIRE(geometryAwareAccepts(valid, validEvidence));
+
+  const auto scaled = simpleGap() * 1e-14;
+  const auto residualOnly = secantRootResult(scaled, 0.05, 0.95, options);
+  REQUIRE(residualOnly.converged());
+  REQUIRE(residualOnly.iterations == 0);
+  const GeometryRootAcceptance residualOnlyEvidence{
+      0.9, 1e-12, std::abs(simpleGap()(residualOnly.x)), 1e-12, true};
+  REQUIRE_FALSE(geometryAwareAccepts(residualOnly, residualOnlyEvidence));
+
+  const Polynomial<4, Real> zeroGap{0, 0, 0, 0};
+  const auto nonIsolated = secantRootResult(zeroGap, 0.2, 0.8, options);
+  const GeometryRootAcceptance nonIsolatedEvidence{1e-13, 1e-12, 0, 1e-12,
+                                                   false};
+  REQUIRE_FALSE(geometryAwareAccepts(nonIsolated, nonIsolatedEvidence));
+
+  const auto multipleRoot = secantRootResult(tangentGap(), 0.05, 0.95, options);
+  REQUIRE(multipleRoot.converged());
+  const GeometryRootAcceptance weakParameterEvidence{
+      0.9, 1e-8, std::abs(tangentGap()(multipleRoot.x)), 1e-12, true};
+  REQUIRE_FALSE(geometryAwareAccepts(multipleRoot, weakParameterEvidence));
 }
