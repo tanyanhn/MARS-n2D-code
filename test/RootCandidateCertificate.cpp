@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <random>
 #include <vector>
 
 #include "Core/Polynomial.h"
@@ -192,6 +194,12 @@ struct CubicRootOracle {
   std::vector<OracleRoot> roots;
 };
 
+struct CubicOracleOptions {
+  Real coefficientTolerance = 1e-14;
+  Real residualTolerance = 1e-14;
+  Real duplicateRootTolerance = 1e-9;
+};
+
 Real bisectMonotoneRoot(const Polynomial<4, Real>& polynomial, Real lower,
                         Real upper) {
   Real lowerValue = polynomial(lower);
@@ -219,15 +227,15 @@ void appendDistinctOracleRoot(std::vector<Real>& roots, Real root,
   roots.push_back(root);
 }
 
-CubicRootOracle cubicRootOracle(const Polynomial<4, Real>& polynomial,
-                                Real lower, Real upper,
-                                Real coefficientTolerance = 1e-14,
-                                Real residualTolerance = 1e-14) {
+CubicRootOracle cubicRootOracle(
+    const Polynomial<4, Real>& polynomial, Real lower, Real upper,
+    const CubicOracleOptions& options = CubicOracleOptions{}) {
   REQUIRE(lower < upper);
   CubicRootOracle result;
   bool zeroPolynomial = true;
   for (int degree = 0; degree < 4; ++degree)
-    zeroPolynomial &= std::abs(polynomial[degree]) <= coefficientTolerance;
+    zeroPolynomial &=
+        std::abs(polynomial[degree]) <= options.coefficientTolerance;
   if (zeroPolynomial) {
     result.nonIsolated = true;
     return result;
@@ -237,14 +245,14 @@ CubicRootOracle cubicRootOracle(const Polynomial<4, Real>& polynomial,
   const Real quadratic = 3 * polynomial[3];
   const Real linear = 2 * polynomial[2];
   const Real constant = polynomial[1];
-  if (std::abs(quadratic) > coefficientTolerance) {
+  if (std::abs(quadratic) > options.coefficientTolerance) {
     const Real discriminant = linear * linear - 4 * quadratic * constant;
     if (discriminant >= 0) {
       const Real squareRoot = std::sqrt(std::max<Real>(0, discriminant));
       criticalPoints.push_back((-linear - squareRoot) / (2 * quadratic));
       criticalPoints.push_back((-linear + squareRoot) / (2 * quadratic));
     }
-  } else if (std::abs(linear) > coefficientTolerance) {
+  } else if (std::abs(linear) > options.coefficientTolerance) {
     criticalPoints.push_back(-constant / linear);
   }
   std::sort(criticalPoints.begin(), criticalPoints.end());
@@ -259,20 +267,21 @@ CubicRootOracle cubicRootOracle(const Polynomial<4, Real>& polynomial,
 
   std::vector<Real> roots;
   for (const Real point : partition) {
-    if (std::abs(polynomial(point)) <= residualTolerance)
-      appendDistinctOracleRoot(roots, point);
+    if (std::abs(polynomial(point)) <= options.residualTolerance)
+      appendDistinctOracleRoot(roots, point, options.duplicateRootTolerance);
   }
   for (std::size_t interval = 0; interval + 1 < partition.size(); ++interval) {
     const Real intervalLower = partition[interval];
     const Real intervalUpper = partition[interval + 1];
     const Real lowerValue = polynomial(intervalLower);
     const Real upperValue = polynomial(intervalUpper);
-    if (std::abs(lowerValue) <= residualTolerance ||
-        std::abs(upperValue) <= residualTolerance)
+    if (std::abs(lowerValue) <= options.residualTolerance ||
+        std::abs(upperValue) <= options.residualTolerance)
       continue;
     if (std::signbit(lowerValue) != std::signbit(upperValue)) {
       appendDistinctOracleRoot(
-          roots, bisectMonotoneRoot(polynomial, intervalLower, intervalUpper));
+          roots, bisectMonotoneRoot(polynomial, intervalLower, intervalUpper),
+          options.duplicateRootTolerance);
     }
   }
   std::sort(roots.begin(), roots.end());
@@ -292,6 +301,8 @@ CubicRootOracle cubicRootOracle(const Polynomial<4, Real>& polynomial,
 
 struct OracleCheckedEvidenceBatch {
   std::vector<RootCandidateCertificate> certificates;
+  std::vector<FunctionValueProposal> ambiguousIntervals;
+  std::vector<FunctionValueProposal> emptyIntervals;
   int oracleRootCount = 0;
   int ambiguousProposals = 0;
   int unresolvedRoots = 0;
@@ -307,8 +318,9 @@ struct OracleCheckedEvidenceBatch {
 
 OracleCheckedEvidenceBatch oracleCheckedCandidateEvidence(
     const Polynomial<4, Real>& polynomial, int query, Real lower, Real upper,
-    int gridCells = 8, int refinementRounds = 4) {
-  const auto oracle = cubicRootOracle(polynomial, lower, upper);
+    int gridCells = 8, int refinementRounds = 4,
+    const CubicOracleOptions& oracleOptions = CubicOracleOptions{}) {
+  const auto oracle = cubicRootOracle(polynomial, lower, upper, oracleOptions);
   OracleCheckedEvidenceBatch result;
   result.oracleRootCount = static_cast<int>(oracle.roots.size());
   result.nonIsolated = oracle.nonIsolated;
@@ -327,18 +339,21 @@ OracleCheckedEvidenceBatch oracleCheckedCandidateEvidence(
     if (proposal.kind == FunctionValueProposalKind::Ambiguous ||
         containedRoots.size() > 1) {
       ++result.ambiguousProposals;
+      result.ambiguousIntervals.push_back(proposal);
       result.unresolvedRoots += static_cast<int>(containedRoots.size());
       for (const auto index : containedRoots) accounted[index] = true;
       continue;
     }
     if (containedRoots.empty()) {
       ++result.emptyProposals;
+      result.emptyIntervals.push_back(proposal);
       continue;
     }
     const auto rootIndex = containedRoots.front();
     if (accounted[rootIndex]) {
       ++result.ambiguousProposals;
       ++result.unresolvedRoots;
+      result.ambiguousIntervals.push_back(proposal);
       continue;
     }
     accounted[rootIndex] = true;
@@ -355,6 +370,100 @@ Polynomial<4, Real> cubicWithRoots(Real first, Real second, Real third) {
   return Polynomial<4, Real>{-first * second * third,
                              first * second + first * third + second * third,
                              -(first + second + third), 1};
+}
+
+struct KnownRootStressSummary {
+  int configurations = 0;
+  int oracleRootCountMismatches = 0;
+  int oracleNonisolated = 0;
+  int certificates = 0;
+  int falsePromotions = 0;
+  int certifiedRoots = 0;
+  int ambiguousRoots = 0;
+  int unsafePromotedRoots = 0;
+  int missedRoots = 0;
+};
+
+template <class Interval>
+int countKnownRoots(const std::array<Real, 3>& knownRoots,
+                    const Interval& interval) {
+  return static_cast<int>(
+      std::count_if(knownRoots.begin(), knownRoots.end(), [&](const Real root) {
+        return root >= interval.lower && root <= interval.upper;
+      }));
+}
+
+KnownRootStressSummary runOracleToleranceStress(bool normalizeFunctionScale) {
+  constexpr std::array<Real, 6> separations{1e-5, 3e-5, 1e-4, 3e-4, 1e-3, 1e-2};
+  constexpr std::array<int, 3> refinementRounds{2, 3, 4};
+  constexpr std::array<Real, 4> functionScales{1, 1e-4, 1e-8, 1e-12};
+  std::mt19937 random(20260811u);
+  std::array<std::array<Real, 2>, 12> phases{};
+  for (auto& phase : phases) {
+    phase[0] = static_cast<Real>(random()) / random.max();
+    phase[1] = static_cast<Real>(random()) / random.max();
+  }
+
+  KnownRootStressSummary summary;
+  int query = 1000;
+  for (const auto& phase : phases) {
+    for (const Real separation : separations) {
+      const Real leftRoot = 0.39 + 0.08 * phase[0];
+      const Real rightRoot = leftRoot + separation;
+      const Real visibleRoot = 0.80 + 0.10 * phase[1];
+      const std::array<Real, 3> knownRoots{leftRoot, rightRoot, visibleRoot};
+      const auto unscaledPolynomial =
+          cubicWithRoots(leftRoot, rightRoot, visibleRoot);
+      for (const int rounds : refinementRounds) {
+        for (const Real scale : functionScales) {
+          CubicOracleOptions oracleOptions;
+          if (normalizeFunctionScale) {
+            oracleOptions.coefficientTolerance *= scale;
+            oracleOptions.residualTolerance *= scale;
+          }
+          const auto evidence = oracleCheckedCandidateEvidence(
+              unscaledPolynomial * scale, query++, 0, 1, 8, rounds,
+              oracleOptions);
+          ++summary.configurations;
+          summary.oracleRootCountMismatches += evidence.oracleRootCount != 3;
+          summary.oracleNonisolated += evidence.nonIsolated;
+          summary.certificates +=
+              static_cast<int>(evidence.certificates.size());
+
+          // 0: unseen, 1: unresolved, 2: covered by an unsafe promotion,
+          // 3: covered by a certificate that contains exactly one known root.
+          std::array<int, 3> rootStates{0, 0, 0};
+          for (const auto& certificate : evidence.certificates) {
+            const int contained = countKnownRoots(knownRoots, certificate);
+            if (contained != 1) ++summary.falsePromotions;
+            for (std::size_t index = 0; index < knownRoots.size(); ++index) {
+              if (knownRoots[index] < certificate.lower ||
+                  knownRoots[index] > certificate.upper)
+                continue;
+              rootStates[index] = contained == 1 ? 3 : 2;
+            }
+          }
+          for (const auto& interval : evidence.ambiguousIntervals) {
+            for (std::size_t index = 0; index < knownRoots.size(); ++index) {
+              if (rootStates[index] == 0 &&
+                  knownRoots[index] >= interval.lower &&
+                  knownRoots[index] <= interval.upper)
+                rootStates[index] = 1;
+            }
+          }
+          summary.certifiedRoots += static_cast<int>(
+              std::count(rootStates.begin(), rootStates.end(), 3));
+          summary.ambiguousRoots += static_cast<int>(
+              std::count(rootStates.begin(), rootStates.end(), 1));
+          summary.unsafePromotedRoots += static_cast<int>(
+              std::count(rootStates.begin(), rootStates.end(), 2));
+          summary.missedRoots += static_cast<int>(
+              std::count(rootStates.begin(), rootStates.end(), 0));
+        }
+      }
+    }
+  }
+  return summary;
 }
 }  // namespace
 
@@ -616,4 +725,57 @@ TEST_CASE("Oracle checks refuse close clusters false valleys and coincidence",
   REQUIRE(coincidentEvidence.nonIsolated);
   REQUIRE(coincidentEvidence.certificates.empty());
   REQUIRE_FALSE(coincidentEvidence.complete());
+}
+
+TEST_CASE("Known roots expose absolute oracle tolerance scale failures",
+          "[RootFinding][CandidateCertificate][TolerancePressure]") {
+  const auto absolute = runOracleToleranceStress(false);
+  const auto normalized = runOracleToleranceStress(true);
+  INFO("absolute: configurations="
+       << absolute.configurations
+       << ", oracle-count-mismatches=" << absolute.oracleRootCountMismatches
+       << ", nonisolated=" << absolute.oracleNonisolated
+       << ", certificates=" << absolute.certificates
+       << ", false-promotions=" << absolute.falsePromotions
+       << ", certified-roots=" << absolute.certifiedRoots
+       << ", ambiguous-roots=" << absolute.ambiguousRoots
+       << ", unsafe-promoted-roots=" << absolute.unsafePromotedRoots
+       << ", missed-roots=" << absolute.missedRoots);
+  INFO("normalized: configurations="
+       << normalized.configurations
+       << ", oracle-count-mismatches=" << normalized.oracleRootCountMismatches
+       << ", nonisolated=" << normalized.oracleNonisolated
+       << ", certificates=" << normalized.certificates
+       << ", false-promotions=" << normalized.falsePromotions
+       << ", certified-roots=" << normalized.certifiedRoots
+       << ", ambiguous-roots=" << normalized.ambiguousRoots
+       << ", unsafe-promoted-roots=" << normalized.unsafePromotedRoots
+       << ", missed-roots=" << normalized.missedRoots);
+
+  constexpr int configurationsPerStrategy = 12 * 6 * 3 * 4;
+  constexpr int knownRootsPerConfiguration = 3;
+  REQUIRE(absolute.configurations == configurationsPerStrategy);
+  REQUIRE(normalized.configurations == configurationsPerStrategy);
+  REQUIRE(absolute.oracleRootCountMismatches == 453);
+  REQUIRE(absolute.oracleNonisolated == 0);
+  REQUIRE(absolute.certificates == 1153);
+  REQUIRE(absolute.falsePromotions == 343);
+  REQUIRE(absolute.certifiedRoots == 810);
+  REQUIRE(absolute.ambiguousRoots == 1042);
+  REQUIRE(absolute.unsafePromotedRoots == 686);
+  REQUIRE(absolute.missedRoots == 54);
+  REQUIRE(normalized.oracleRootCountMismatches == 0);
+  REQUIRE(normalized.oracleNonisolated == 0);
+  REQUIRE(normalized.certificates == 864);
+  REQUIRE(normalized.falsePromotions == 0);
+  REQUIRE(normalized.certifiedRoots == 864);
+  REQUIRE(normalized.ambiguousRoots == 1728);
+  REQUIRE(normalized.unsafePromotedRoots == 0);
+  REQUIRE(normalized.missedRoots == 0);
+  REQUIRE(absolute.certifiedRoots + absolute.ambiguousRoots +
+              absolute.unsafePromotedRoots + absolute.missedRoots ==
+          configurationsPerStrategy * knownRootsPerConfiguration);
+  REQUIRE(normalized.certifiedRoots + normalized.ambiguousRoots +
+              normalized.unsafePromotedRoots + normalized.missedRoots ==
+          configurationsPerStrategy * knownRootsPerConfiguration);
 }

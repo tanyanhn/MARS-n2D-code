@@ -106,6 +106,27 @@ proposal sampler complete. Its floating coefficient, residual, and duplicate-
 root tolerances are controlled test settings rather than exact algebraic
 certification thresholds.
 
+A scale-pressure regression now checks that qualification rather than assuming
+it. It uses seed `20260811` to generate 12 reproducible within-cell phases, then
+crosses six close-pair separations (`1e-5` through `1e-2`), refinement rounds
+`2, 3, 4`, and function scales `1, 1e-4, 1e-8, 1e-12`: 864 constructed
+three-root cubics per tolerance policy. The three construction roots provide an
+independent posterior check on every promoted and ambiguous interval. With the
+old fixed absolute coefficient/residual tolerances, 453 oracle root counts were
+wrong and 343 intervals containing two construction roots were falsely promoted
+as single-root certificates; those unsafe promotions covered 686 roots. Scaling
+the coefficient and residual tolerances with the polynomial scale produced zero
+oracle-count mismatches and zero false promotions in this matrix. It certified
+the separated visible root in all 864 configurations and conservatively retained
+all 1,728 close-pair roots as ambiguous.
+
+This result diagnoses the controlled test oracle, not the production MARS
+solver. Scale normalization is necessary for this matrix but is not a general
+floating-point root certificate: the parameter-space duplicate threshold remains
+separate, the close pairs remain unresolved, and the finite sampler still has no
+completeness guarantee. The fixed absolute run is retained as a negative control
+so that a scale-induced false certificate cannot silently return.
+
 A deterministic resolution sweep holds the left root at `0.5001`, varies nine
 root separations from `1e-5` through `1e-1`, and varies zero through six
 refinement rounds. The numbers of pairs classified as ambiguous rather than as
@@ -281,12 +302,15 @@ planning, not portable performance claims:
   roots. Restricting the expected domain to a single candidate root removes
   those wrong-root successes but leaves 16/380 and 101/380 structured domain
   failures; candidate isolation and local convergence remain separate duties;
-- the seven-case, 171-assertion candidate-evidence target retains the four
-  contract checks and adds oracle-checked proposal generation. It promotes
-  separated simple/even roots, keeps the close pair unresolved, rejects a
-  positive valley, and classifies coincidence as nonisolated. The oracle is a
-  controlled cubic test reference, not a production isolator or a completeness
-  certificate;
+- the candidate-evidence target retains the four contract checks and the three
+  oracle-checked proposal cases, then adds the 864-configuration-per-policy
+  scale-pressure regression. It promotes separated simple/even roots, keeps
+  close pairs unresolved when the oracle tolerance is scale-normalized, rejects
+  a positive valley, and classifies coincidence as nonisolated. Its fixed
+  absolute negative control records 453 wrong oracle root counts and 343 false
+  single-root promotions, whereas the scale-normalized control records zero of
+  each. The oracle remains a controlled cubic test reference, not a production
+  isolator or a completeness certificate;
 - 12 alternating pairs: `TestCutCell` hybrid median was 2.39% slower and
   `TestInterfaceGraph` differed by 0.07%, so neither short test demonstrated an
   end-to-end speedup;
