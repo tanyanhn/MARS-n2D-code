@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <limits>
 #include <string>
 #include <vector>
@@ -621,6 +622,47 @@ TEST_CASE("Root-pair visibility depends on separation and sampling depth",
   }
 }
 
+TEST_CASE("Root-pair visibility is stressed across grid counts and phases",
+          "[RootFinding][SeedLocalization][PhaseGridSweep]") {
+  const std::vector<int> gridCells{4, 8, 16};
+  const std::vector<Real> phases{0.13, 0.31, 0.47, 0.68, 0.89};
+  const std::vector<Real> separations{1.1e-5, 2.9e-5, 9.7e-5, 2.9e-4,
+                                      9.7e-4, 2.9e-3, 9.7e-3, 2.9e-2};
+  const std::vector<std::vector<int>> expectedAmbiguousCounts{
+      {1, 3, 4, 5, 11, 13},
+      {1, 7, 14, 20, 22, 29},
+      {3, 11, 23, 29, 39, 40},
+  };
+
+  for (std::size_t gridIndex = 0; gridIndex < gridCells.size(); ++gridIndex) {
+    for (int refinementRounds = 0; refinementRounds <= 5; ++refinementRounds) {
+      int ambiguousCount = 0;
+      std::string classifications;
+      for (const Real phase : phases) {
+        const Real leftRoot = 0.5 + phase / gridCells[gridIndex];
+        for (const Real separation : separations) {
+          const Real rightRoot = leftRoot + separation;
+          const auto rootPair = [=](Real parameter) {
+            return (parameter - leftRoot) * (parameter - rightRoot);
+          };
+          const auto seed = selectFunctionValueSeed(
+              rootPair, 0, 1, gridCells[gridIndex], refinementRounds);
+          REQUIRE((seed.kind == FunctionValueSeedKind::Ambiguous ||
+                   seed.kind == FunctionValueSeedKind::SameSideDescent));
+          const bool ambiguous = seed.kind == FunctionValueSeedKind::Ambiguous;
+          ambiguousCount += ambiguous;
+          classifications += ambiguous ? 'A' : 'D';
+        }
+      }
+      INFO("grid cells=" << gridCells[gridIndex]
+                         << ", refinement rounds=" << refinementRounds
+                         << ", classifications=" << classifications);
+      REQUIRE(ambiguousCount ==
+              expectedAmbiguousCounts[gridIndex][refinementRounds]);
+    }
+  }
+}
+
 TEST_CASE("GSL Brent supplies a standard sign-changing bracket baseline",
           "[RootFinding][SeedLocalization][GslBrent]") {
   const Polynomial<4, Real> recordedOvershoot{
@@ -632,6 +674,32 @@ TEST_CASE("GSL Brent supplies a standard sign-changing bracket baseline",
   const auto seed =
       selectFunctionValueSeed(recordedOvershoot, lowerBound, upperBound, 8, 3);
   REQUIRE(seed.kind == FunctionValueSeedKind::UniqueSignChange);
+
+  const auto fullBracketProtected = safeguardedBracketedSecant(
+      recordedOvershoot, lowerBound, upperBound, 2e-16, 200);
+  const auto fullBracketGsl =
+      solveWithGslBrent(recordedOvershoot, lowerBound, upperBound, 2e-16, 200);
+  INFO("full-bracket protected/GSL iterations="
+       << fullBracketProtected.iterations << "/" << fullBracketGsl.iterations
+       << ", solver f-evals=" << fullBracketProtected.functionEvaluations << "/"
+       << fullBracketGsl.functionEvaluations -
+              fullBracketGsl.residualEvaluations
+       << std::setprecision(17)
+       << ", protected x/error/residual=" << fullBracketProtected.x << "/"
+       << std::abs(fullBracketProtected.x - referenceRoot) << "/"
+       << std::abs(fullBracketProtected.fx) << ", GSL x/error/residual="
+       << fullBracketGsl.x << "/" << std::abs(fullBracketGsl.x - referenceRoot)
+       << "/" << std::abs(fullBracketGsl.fx));
+  REQUIRE(fullBracketProtected.converged());
+  REQUIRE(fullBracketGsl.converged);
+  REQUIRE(std::abs(fullBracketProtected.fx) <= 2e-16);
+  REQUIRE(std::abs(fullBracketGsl.fx) <= 2e-16);
+  REQUIRE(std::abs(fullBracketProtected.x - referenceRoot) <= 2e-14);
+  REQUIRE(std::abs(fullBracketGsl.x - referenceRoot) <= 1e-14);
+  REQUIRE(fullBracketProtected.minimumEvaluatedParameter >= lowerBound);
+  REQUIRE(fullBracketProtected.maximumEvaluatedParameter <= upperBound);
+  REQUIRE(fullBracketGsl.minimumEvaluatedParameter >= lowerBound);
+  REQUIRE(fullBracketGsl.maximumEvaluatedParameter <= upperBound);
 
   ScalarRootOptions options;
   options.residualTolerance = 2e-16;

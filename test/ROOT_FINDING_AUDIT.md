@@ -85,6 +85,14 @@ one descent candidate are `0, 1, 3, 4, 5, 8, 8`; the `1e-5` pair remains hidden
 at round six. This table characterizes one alignment of roots and samples, not
 a universal separation threshold.
 
+A second deterministic stress scan varies five within-cell phases, eight
+off-grid separations, grid counts `4, 8, 16`, and zero through five refinement
+rounds. Among the 40 phase/separation pairs for each grid count, the ambiguous
+counts by refinement round are respectively `1, 3, 4, 5, 11, 13`, `1, 7, 14,
+20, 22, 29`, and `3, 11, 23, 29, 39, 40`. Greater sampling depth exposes more
+close pairs in this scan, but finite sampling still supplies neither a universal
+separation threshold nor a completeness proof.
+
 `RootSeedLocalization` also links the existing GSL dependency and calls its
 `brent` bracket solver as an external baseline. On the localized recorded
 simple root, raw secant and GSL each use four solver function evaluations, the
@@ -96,6 +104,15 @@ one additional residual evaluation per iteration; those checks are recorded
 separately. These two controlled cases are not a timing benchmark or a general
 method ranking. GSL Brent, like any sign-change bracket solver, does not cover
 the tested even root with same-sign endpoints.
+
+The recorded overshoot polynomial already has opposite signs at the full
+expected-domain endpoints. Starting directly from that full interval therefore
+removes the 36-evaluation fixed-grid localization overhead: the guarded
+prototype converges with 20 function evaluations, while GSL uses eight solver
+callbacks plus six wrapper residual checks. Both stay inside the expected
+domain. The guarded prototype meets the `2e-16` residual tolerance with a
+`1.19e-14` parameter difference from the stored reference, which is why the
+test checks residual and parameter agreement separately.
 
 Run the short geometry tests in both production modes with CSV auditing off:
 
@@ -169,6 +186,21 @@ The last argument is the approximate number of root calls in each timed pass.
 This benchmark measures the root kernel. It must not be reported as end-to-end
 MARS acceleration.
 
+`RootProtectionReplayBenchmark` is a separate, test-only replay for endpoint
+secant, the conservative bracket-preserving secant/bisection prototype, and
+GSL Brent. It reads the CSV without modifying it and allocates one GSL solver
+per timed pass, outside the timed region:
+
+```sh
+cmake --build build --target RootProtectionReplayBenchmark
+taskset -c 3 ./build/test/RootProtectionReplayBenchmark \
+  "$audit_dir/mars-selected-hybrid.csv" 9 5000000
+```
+
+The GSL report separates solver callbacks from the wrapper's explicit residual
+checks. The custom protected method uses a fixed 10% endpoint guard and is a
+reliability scaffold, not an optimized production implementation.
+
 ## Local validation result (2026-08-11)
 
 These measurements describe one release build and are evidence for experiment
@@ -179,6 +211,23 @@ planning, not portable performance claims:
   `39.42--40.27 ns/call` (43.9--44.2% lower kernel time);
 - maximum legacy/hybrid parameter difference in that replay:
   `1.835e-9`; both returned roots met their requested residual criterion;
+- all 115,877 supported calls in the persisted dynamic Pig15 corpus have
+  opposite signs at the recorded expected-domain endpoints. Full-interval raw
+  secant converged in 115,876 cases and reported one `outside_domain` failure;
+  the protected prototype and GSL Brent each converged in all 115,877 cases,
+  stayed in the interval under the recorded checks, and met the requested
+  residual criterion;
+- raw secant, the protected prototype, and GSL used means of `5.007`, `26.304`,
+  and `4.815` solver function evaluations per call, respectively. The GSL
+  wrapper also performed `2.815` residual checks per call, for `7.630` total
+  polynomial evaluations. Maximum parameter differences from the legacy
+  returned value were `1.835e-9`, `1.582e-9`, and `1.626e-9`;
+- in two CPU-3-pinned, nine-repeat replays of about five million calls per timed
+  pass, raw secant measured `46.33--47.12 ns/call`, the conservative protected
+  prototype `197.84--198.29 ns/call`, and GSL Brent `98.90--99.40 ns/call`.
+  Thus the tested protections repair the one observed failure but cost more on
+  this simple-root corpus; these kernel timings do not rank all algorithms or
+  imply end-to-end MARS performance;
 - 12 alternating pairs: `TestCutCell` hybrid median was 2.39% slower and
   `TestInterfaceGraph` differed by 0.07%, so neither short test demonstrated an
   end-to-end speedup;

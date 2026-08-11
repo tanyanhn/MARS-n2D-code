@@ -59,6 +59,10 @@ target_link_libraries(RootFindingBenchmark ${MAIN_LIB} fmt::fmt)
 add_executable(RootFindingReplayBenchmark RootFindingReplayBenchmark.cpp)
 target_link_libraries(RootFindingReplayBenchmark ${MAIN_LIB} fmt::fmt)
 
+add_executable(RootProtectionReplayBenchmark RootProtectionReplayBenchmark.cpp)
+target_link_libraries(RootProtectionReplayBenchmark ${MAIN_LIB} fmt::fmt
+                      GSL::gsl GSL::gslcblas)
+
 add_executable(
   UnitTest
   UnitTest.cpp
