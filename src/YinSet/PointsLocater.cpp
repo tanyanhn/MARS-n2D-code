@@ -134,13 +134,15 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
   const int iy = 1;
   // VecCompare<localReal, 2> vcmp(tol);
 
-  for (const auto &crv : ys) {
+  for (int curveIndex = 0; curveIndex < ys.size(); ++curveIndex) {
+    const auto &crv = ys[curveIndex];
     auto [monotonicCurve, monotonicKnotsDist] = crv.makeMonotonic(0);
     auto &polys = monotonicCurve.getPolys();
     // auto &knots = monotonicCurve.getKnots();
     for (int i = 0; i < polys.size(); ++i) {
       auto &poly = polys[i];
       Polynomial<Order, localReal> xPoly(getComp(poly, ix));
+      Polynomial<Order, localReal> yPoly(getComp(poly, iy));
       auto p0 = poly[0];
       auto p1 = poly(monotonicKnotsDist[i]);
       Crv localCrv(poly, monotonicKnotsDist[i]);
@@ -160,33 +162,66 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
         } else if (x > p1[ix]) {
           brk = monotonicKnotsDist[i];
         } else {
-          brk = configuredRoot(
-              xPoly - x, monotonicKnotsDist[i] / 2, tol, newtonMaxIter(),
-              ScalarRootCallSite::PointLocation, 0, monotonicKnotsDist[i]);
-        }
-        if (brk < tol || brk > monotonicKnotsDist[i] - tol) {
-          if (brk < tol && brk > -tol)
-            brk = 0;
-          else if (brk > monotonicKnotsDist[i] - tol &&
-                   brk < monotonicKnotsDist[i] + tol)
-            brk = monotonicKnotsDist[i];
-          else {
-            if (brk < -tol)
-              brk = configuredRoot(xPoly - x, tol, tol, newtonMaxIter(),
-                                   ScalarRootCallSite::PointLocation, 0,
-                                   monotonicKnotsDist[i]);
-            else if (brk > monotonicKnotsDist[i] + tol)
-              brk = configuredRoot(
-                  xPoly - x, monotonicKnotsDist[i] - tol, tol, newtonMaxIter(),
+          const std::uint64_t auditCandidateId =
+              scalarRootAuditObserver() == nullptr
+                  ? 0
+                  : nextScalarRootAuditCandidateId();
+          auto solve = [&](localReal initialValue,
+                           ScalarRootAuditInitialSource initialSource,
+                           int attemptIndex) {
+            if (scalarRootAuditObserver() == nullptr)
+              return configuredRoot(
+                  xPoly - x, initialValue, tol, newtonMaxIter(),
                   ScalarRootCallSite::PointLocation, 0, monotonicKnotsDist[i]);
 
-            if (brk <= tol && brk >= -tol)
+            ScalarRootAuditMetadata metadata;
+            metadata.candidateId = auditCandidateId;
+            metadata.curveIndex = curveIndex;
+            metadata.segmentIndex = i;
+            metadata.queryIndex = j;
+            metadata.coordinateIndex = ix;
+            metadata.attemptIndex = attemptIndex;
+            metadata.domainSource =
+                ScalarRootAuditDomainSource::MonotonicCurvePiece;
+            metadata.initialSource = initialSource;
+            metadata.hasPrimaryTarget = true;
+            metadata.primaryTarget = x;
+            metadata.auxiliaryCoefficients.reserve(Order);
+            for (int degree = 0; degree < Order; ++degree)
+              metadata.auxiliaryCoefficients.push_back(
+                  static_cast<long double>(yPoly[degree]));
+            metadata.hasAuxiliaryTarget = true;
+            metadata.auxiliaryTarget = q[iy];
+            return configuredRoot(xPoly - x, initialValue, tol, newtonMaxIter(),
+                                  ScalarRootCallSite::PointLocation, 0,
+                                  monotonicKnotsDist[i], &metadata);
+          };
+
+          brk = solve(monotonicKnotsDist[i] / 2,
+                      ScalarRootAuditInitialSource::SegmentMidpoint, 0);
+          if (brk < tol || brk > monotonicKnotsDist[i] - tol) {
+            if (brk < tol && brk > -tol)
               brk = 0;
-            else if (brk >= monotonicKnotsDist[i] - tol &&
-                     brk <= monotonicKnotsDist[i] + tol)
+            else if (brk > monotonicKnotsDist[i] - tol &&
+                     brk < monotonicKnotsDist[i] + tol)
               brk = monotonicKnotsDist[i];
-            else
-              throw std::runtime_error("root not found");
+            else {
+              if (brk < -tol)
+                brk = solve(
+                    tol, ScalarRootAuditInitialSource::LowerToleranceOffset, 1);
+              else if (brk > monotonicKnotsDist[i] + tol)
+                brk = solve(monotonicKnotsDist[i] - tol,
+                            ScalarRootAuditInitialSource::UpperToleranceOffset,
+                            1);
+
+              if (brk <= tol && brk >= -tol)
+                brk = 0;
+              else if (brk >= monotonicKnotsDist[i] - tol &&
+                       brk <= monotonicKnotsDist[i] + tol)
+                brk = monotonicKnotsDist[i];
+              else
+                throw std::runtime_error("root not found");
+            }
           }
         }
         auto y = poly(brk)[iy];

@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -95,6 +96,65 @@ inline bool scalarRootCallSiteSupportsHybrid(
          callSite == ScalarRootCallSite::PointLocation;
 }
 
+enum class ScalarRootAuditDomainSource { Unspecified, MonotonicCurvePiece };
+
+inline const char *scalarRootAuditDomainSourceName(
+    ScalarRootAuditDomainSource source) noexcept {
+  switch (source) {
+    case ScalarRootAuditDomainSource::Unspecified:
+      return "unspecified";
+    case ScalarRootAuditDomainSource::MonotonicCurvePiece:
+      return "monotonic_curve_piece";
+  }
+  return "unknown";
+}
+
+enum class ScalarRootAuditInitialSource {
+  Unspecified,
+  SegmentMidpoint,
+  LowerToleranceOffset,
+  UpperToleranceOffset
+};
+
+inline const char *scalarRootAuditInitialSourceName(
+    ScalarRootAuditInitialSource source) noexcept {
+  switch (source) {
+    case ScalarRootAuditInitialSource::Unspecified:
+      return "unspecified";
+    case ScalarRootAuditInitialSource::SegmentMidpoint:
+      return "segment_midpoint";
+    case ScalarRootAuditInitialSource::LowerToleranceOffset:
+      return "lower_tolerance_offset";
+    case ScalarRootAuditInitialSource::UpperToleranceOffset:
+      return "upper_tolerance_offset";
+  }
+  return "unknown";
+}
+
+struct ScalarRootAuditMetadata {
+  std::uint64_t candidateId = 0;
+  int curveIndex = -1;
+  int segmentIndex = -1;
+  int queryIndex = -1;
+  int coordinateIndex = -1;
+  int discreteIndex = std::numeric_limits<int>::min();
+  int attemptIndex = 0;
+  ScalarRootAuditDomainSource domainSource =
+      ScalarRootAuditDomainSource::Unspecified;
+  ScalarRootAuditInitialSource initialSource =
+      ScalarRootAuditInitialSource::Unspecified;
+  bool hasPrimaryTarget = false;
+  long double primaryTarget = std::numeric_limits<long double>::quiet_NaN();
+  std::vector<long double> auxiliaryCoefficients;
+  bool hasAuxiliaryTarget = false;
+  long double auxiliaryTarget = std::numeric_limits<long double>::quiet_NaN();
+};
+
+inline std::uint64_t nextScalarRootAuditCandidateId() noexcept {
+  static std::atomic<std::uint64_t> candidateId{0};
+  return candidateId.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 enum class ScalarRootLegacyStatus { Returned, Threw };
 
 inline const char *scalarRootLegacyStatusName(
@@ -110,6 +170,7 @@ inline const char *scalarRootLegacyStatusName(
 
 struct ScalarRootAuditRecord {
   ScalarRootCallSite callSite = ScalarRootCallSite::Unspecified;
+  ScalarRootAuditMetadata metadata;
   int coefficientCount = 0;
   std::vector<long double> coefficients;
   Real initialValue = std::numeric_limits<Real>::quiet_NaN();

@@ -50,7 +50,9 @@ auto CutCellHelper<Order>::intersectGridLine(
   using std::vector;
   vector<set<Real>> intersections;
 
-  for (const auto &jordanCrv : orientedJordanCurves) {
+  for (int curveIndex = 0; curveIndex < orientedJordanCurves.size();
+       ++curveIndex) {
+    const auto &jordanCrv = orientedJordanCurves[curveIndex];
     intersections.emplace_back();
     auto &intersectionsForCurve = intersections.back();
     auto [monotonicCrv, monotonicKnotsDist] = jordanCrv.makeMonotonic(0);
@@ -59,9 +61,11 @@ auto CutCellHelper<Order>::intersectGridLine(
     using localReal = long double;
     for (int i = 0; i < numPolys; ++i) {
       // lambda for xRow and yCol
-      auto intersect = [tol](int k, localReal lo, const auto &xPoly,
-                             localReal h, localReal knotStart,
-                             localReal knotsDist, auto &intersectionsForCurve,
+      auto intersect = [tol](int curveIndex, int segmentIndex, int k,
+                             localReal lo, const auto &xPoly,
+                             const auto &auxiliaryPoly, localReal h,
+                             localReal knotStart, localReal knotsDist,
+                             auto &intersectionsForCurve,
                              int newtonMaxIter)
 OPTNONE_FUNC
       {
@@ -89,9 +93,33 @@ OPTNONE_FUNC
 
         for (int r = startRow; r <= endRow; ++r) {
           localReal row = lo + r * h;
-          auto intersection =
-              configuredRoot(xPoly - row, knotsDist / 2, tol, newtonMaxIter,
-                             ScalarRootCallSite::GridLineSpline, 0, knotsDist);
+          auto solve = [&]() {
+            if (scalarRootAuditObserver() == nullptr)
+              return configuredRoot(
+                  xPoly - row, knotsDist / 2, tol, newtonMaxIter,
+                  ScalarRootCallSite::GridLineSpline, 0, knotsDist);
+
+            ScalarRootAuditMetadata metadata;
+            metadata.candidateId = nextScalarRootAuditCandidateId();
+            metadata.curveIndex = curveIndex;
+            metadata.segmentIndex = segmentIndex;
+            metadata.coordinateIndex = k;
+            metadata.discreteIndex = r;
+            metadata.domainSource =
+                ScalarRootAuditDomainSource::MonotonicCurvePiece;
+            metadata.initialSource =
+                ScalarRootAuditInitialSource::SegmentMidpoint;
+            metadata.hasPrimaryTarget = true;
+            metadata.primaryTarget = row;
+            metadata.auxiliaryCoefficients.reserve(Order);
+            for (int degree = 0; degree < Order; ++degree)
+              metadata.auxiliaryCoefficients.push_back(
+                  static_cast<long double>(auxiliaryPoly[degree]));
+            return configuredRoot(
+                xPoly - row, knotsDist / 2, tol, newtonMaxIter,
+                ScalarRootCallSite::GridLineSpline, 0, knotsDist, &metadata);
+          };
+          auto intersection = solve();
           if (intersection > 0 && intersection < knotsDist) {
             intersectionsForCurve.insert(intersection + knotStart);
             // auto p = xPoly(intersection);
@@ -102,9 +130,10 @@ OPTNONE_FUNC
 
       for (int k = 0; k < DIM; ++k) {
         Polynomial<Order, localReal> xPoly(getComp(polys[i], k));
-        intersect(k, lo[k], xPoly, h[k], monotonicCrv.getKnots()[i],
-                  monotonicKnotsDist[i], intersectionsForCurve,
-                  newtonMaxIter());
+        Polynomial<Order, localReal> auxiliaryPoly(getComp(polys[i], 1 - k));
+        intersect(curveIndex, i, k, lo[k], xPoly, auxiliaryPoly, h[k],
+                  monotonicCrv.getKnots()[i], monotonicKnotsDist[i],
+                  intersectionsForCurve, newtonMaxIter());
       }
     }
   }

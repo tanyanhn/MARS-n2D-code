@@ -388,6 +388,53 @@ TEST_CASE("Structured scalar root finding", "[Poly][RootFinding]") {
     REQUIRE(observedRootCall.legacyFx == 0);
   }
 
+  SECTION("audit metadata preserves candidate and auxiliary geometry") {
+    Polynomial<2, Real> polynomial{-1, 1};
+    ScalarRootAuditMetadata metadata;
+    metadata.candidateId = 13;
+    metadata.curveIndex = 3;
+    metadata.segmentIndex = 5;
+    metadata.queryIndex = 7;
+    metadata.coordinateIndex = 0;
+    metadata.discreteIndex = 11;
+    metadata.attemptIndex = 1;
+    metadata.domainSource = ScalarRootAuditDomainSource::MonotonicCurvePiece;
+    metadata.initialSource = ScalarRootAuditInitialSource::LowerToleranceOffset;
+    metadata.hasPrimaryTarget = true;
+    metadata.primaryTarget = 2.5L;
+    metadata.auxiliaryCoefficients = {4.0L, -2.0L};
+    metadata.hasAuxiliaryTarget = true;
+    metadata.auxiliaryTarget = -0.25L;
+
+    observedRootCallCount = 0;
+    const auto previousObserver = scalarRootAuditObserver();
+    setScalarRootAuditObserver(&captureRootCall);
+    const Real value =
+        configuredRoot(polynomial, 2, 1e-12, 10,
+                       ScalarRootCallSite::PointLocation, 0, 3, &metadata);
+    setScalarRootAuditObserver(previousObserver);
+
+    REQUIRE(value == 1);
+    REQUIRE(observedRootCallCount == 1);
+    REQUIRE(observedRootCall.metadata.candidateId == 13);
+    REQUIRE(observedRootCall.metadata.curveIndex == 3);
+    REQUIRE(observedRootCall.metadata.segmentIndex == 5);
+    REQUIRE(observedRootCall.metadata.queryIndex == 7);
+    REQUIRE(observedRootCall.metadata.coordinateIndex == 0);
+    REQUIRE(observedRootCall.metadata.discreteIndex == 11);
+    REQUIRE(observedRootCall.metadata.attemptIndex == 1);
+    REQUIRE(observedRootCall.metadata.domainSource ==
+            ScalarRootAuditDomainSource::MonotonicCurvePiece);
+    REQUIRE(observedRootCall.metadata.initialSource ==
+            ScalarRootAuditInitialSource::LowerToleranceOffset);
+    REQUIRE(observedRootCall.metadata.hasPrimaryTarget);
+    REQUIRE(observedRootCall.metadata.primaryTarget == 2.5L);
+    REQUIRE(observedRootCall.metadata.auxiliaryCoefficients ==
+            std::vector<long double>{4.0L, -2.0L});
+    REQUIRE(observedRootCall.metadata.hasAuxiliaryTarget);
+    REQUIRE(observedRootCall.metadata.auxiliaryTarget == -0.25L);
+  }
+
   SECTION("observer failures cannot change the legacy result") {
     Polynomial<2, Real> polynomial{-1, 1};
     const auto previousObserver = scalarRootAuditObserver();

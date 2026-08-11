@@ -90,7 +90,14 @@ class RootAuditRecorder {
 
   void writeHeader() {
     output_
-        << "sequence,call_site,coefficient_count,coefficients,initial_value,"
+        << "sequence,call_site,candidate_id,candidate_curve_index,"
+           "candidate_segment_index,"
+           "candidate_query_index,candidate_coordinate_index,"
+           "candidate_discrete_index,candidate_attempt_index,domain_source,"
+           "initial_source,has_primary_target,primary_target,"
+           "auxiliary_coefficient_count,auxiliary_coefficients,"
+           "has_auxiliary_target,auxiliary_target,"
+           "coefficient_count,coefficients,initial_value,"
            "residual_tolerance,max_iterations,has_expected_domain,lower_bound,"
            "upper_bound,legacy_status,legacy_x,legacy_fx,"
            "newton_status,newton_iterations,newton_function_evaluations,"
@@ -167,7 +174,22 @@ class RootAuditRecorder {
     std::lock_guard<std::mutex> lock(outputMutex_);
     output_ << std::setprecision(std::numeric_limits<long double>::max_digits10)
             << index + 1 << ',' << scalarRootCallSiteName(record.callSite)
-            << ',' << record.coefficientCount << ',';
+            << ',' << record.metadata.candidateId << ','
+            << record.metadata.curveIndex << ',' << record.metadata.segmentIndex
+            << ',' << record.metadata.queryIndex << ','
+            << record.metadata.coordinateIndex << ','
+            << record.metadata.discreteIndex << ','
+            << record.metadata.attemptIndex << ','
+            << scalarRootAuditDomainSourceName(record.metadata.domainSource)
+            << ','
+            << scalarRootAuditInitialSourceName(record.metadata.initialSource)
+            << ',' << record.metadata.hasPrimaryTarget << ','
+            << record.metadata.primaryTarget << ','
+            << record.metadata.auxiliaryCoefficients.size() << ',';
+    writeCoefficients(record.metadata.auxiliaryCoefficients);
+    output_ << ',' << record.metadata.hasAuxiliaryTarget << ','
+            << record.metadata.auxiliaryTarget << ',' << record.coefficientCount
+            << ',';
     writeCoefficients(record.coefficients);
     output_ << ',' << record.initialValue << ',' << record.residualTolerance
             << ',' << record.maxIterations << ',' << record.hasExpectedDomain

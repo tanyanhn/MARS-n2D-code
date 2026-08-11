@@ -32,7 +32,7 @@ returned to geometry code.
 ```sh
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure \
-  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate|RootStoppingAuditAnalysis)$'
+  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate|RootStoppingAuditAnalysis|RootGeometryAuditAnalysis)$'
 ```
 
 `testPolynomial` includes synthetic success/failure cases and a polynomial
@@ -215,10 +215,10 @@ Run the short geometry tests in both production modes with CSV auditing off:
 
 ```sh
 ctest --test-dir build --output-on-failure \
-  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate|RootStoppingAuditAnalysis)$'
+  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate|RootStoppingAuditAnalysis|RootGeometryAuditAnalysis)$'
 MARS_ROOT_STRATEGY=hybrid \
   ctest --test-dir build --output-on-failure \
-    -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate|RootStoppingAuditAnalysis)$'
+    -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization|RootCandidateCertificate|RootStoppingAuditAnalysis|RootGeometryAuditAnalysis)$'
 ```
 
 ## Collect audit CSV files
@@ -235,8 +235,8 @@ MARS_ROOT_AUDIT_MAX_RECORDS=200000 \
   ./build/test/TestInterfaceGraph
 MARS_ROOT_AUDIT_CSV="$audit_dir/xor-area.csv" \
 MARS_ROOT_AUDIT_MAX_RECORDS=200000 \
-  ./build/test/RootFindingAuditCorpus
-MARS_ROOT_AUDIT_CSV="$audit_dir/mars-selected.csv" \
+  ./build/test/RootFindingAuditCorpus '[RootFindingAudit][XorArea]'
+MARS_ROOT_AUDIT_CSV="$audit_dir/mars-selected-hybrid.csv" \
 MARS_ROOT_AUDIT_MAX_RECORDS=200000 \
   ./build/test/TestMARSn2D '[Dynamic][Pig][T4][Vortex][Order4]'
 ```
@@ -269,11 +269,11 @@ geometry.
 
 ## Audit finite-precision stopping against the recorded corpus
 
-`analyze_root_stopping.py` reconstructs each recorded binary64 coefficient and
-returned parameter exactly, then refines the root locally from the legacy
-return with 80-digit decimal arithmetic. The command used for the complete
-four-file corpus asserts both the expected row count and complete local
-refinement:
+`analyze_root_stopping.py` preserves each saved long-double coefficient text
+as a decimal value and reconstructs each returned binary64 parameter, then
+refines the root locally from the legacy return with 80-digit decimal
+arithmetic. The command used for the complete four-file corpus asserts both the
+expected row count and complete local refinement:
 
 ```sh
 python3 test/analyze_root_stopping.py \
@@ -288,20 +288,30 @@ This is a local scalar audit, not a global root-isolation proof. Starting from
 the legacy return deliberately asks how each recorded successful return relates
 to that local polynomial root; it cannot establish that the caller selected the
 intended geometric candidate. “Exact residual” in the report means decimal
-evaluation of the polynomial formed by the recorded binary64 coefficients. The
-binary64 Horner floor is a standard roundoff model, not a claim that every
-shadow method used precisely that evaluation path. The normalized `1e-8`
+evaluation of the saved long-double coefficient text, not exact source
+geometry. The 64-significand-bit Horner floor is a standard roundoff model, not
+a claim that every solver path used precisely that evaluation path. The
+normalized `1e-8`
 parameter threshold is a reporting value rather than a production geometry
 tolerance, and ULP counts near a zero return can be enormous without implying a
 large absolute error.
 
+An earlier analyzer version incorrectly rounded coefficients through binary64.
+Of 478,580 saved coefficient values, 474,872 do not survive that conversion
+unchanged; the largest absolute text-to-binary64 difference is about
+`4.94e-14`. The parameter statistics below were unchanged after correcting the
+parser, but the evaluation-floor and boundary counts were not. This correction
+is why the coefficient and returned-parameter representations are now stated
+separately.
+
 On the saved 120,192-row corpus, all local references refined successfully.
 Every reported successful result met the requested residual when the recorded
-binary64 polynomial was reevaluated in decimal arithmetic: 120,192 legacy,
+long-double coefficient text was reevaluated in decimal arithmetic: 120,192 legacy,
 120,184 shadow Newton, 120,191 endpoint secant, 120,126 local secant, and
 120,192 hybrid returns. The local reference lay just outside the recorded
-expected domain in 19 cases: 18 curve-comparison calls and one horizontal
-xor-area call. The maximum excess was `1.69637e-8` of the domain width; these
+expected domain in 27 cases: 18 curve-comparison calls, eight point-location
+calls, and one horizontal xor-area call. The maximum excess was `1.69637e-8`
+of the domain width; these
 are boundary-resolution observations, not evidence that a general domain
 guarantee has been proved.
 
@@ -312,15 +322,65 @@ hybrid); no grid-line/spline return exceeded it. The overall normalized
 parameter p99/max were `2.13053e-8`/`2.92354e-5` for legacy and
 `2.8314e-7`/`2.51459e-5` for hybrid. This separation between residual success
 and parameter agreement is consistent with the controlled stopping-pressure
-tests, but the CSV does not contain a geometry-space postcondition, CutCell
-classification certificate, or candidate identity from which topology
-correctness could be inferred.
+tests. The enriched corpus described below now contains local candidate and
+two-coordinate evidence for the two supported call sites, but still does not
+contain a global CutCell or topology certificate.
 
-For 67,688 legacy and 54,204 hybrid returns, the exact reconstructed residual
-was already at or below the standard binary64 Horner roundoff bound; the same
+For 2,141 legacy and 1,948 hybrid returns, the decimal reconstructed residual
+was already at or below the standard 64-significand-bit Horner roundoff model;
+the same
 counts fell within the corresponding first-order parameter-floor model. These
 counts describe a modelled finite-precision floor. They do not rank algorithms
 and do not supersede the existing geometry regression or end-to-end timing.
+
+## Map local root returns to two-coordinate geometry evidence
+
+When CSV auditing is enabled, grid-line/spline and point-location calls now
+attach a process-local candidate id, curve and monotone-piece indices,
+coordinate/query/grid-line indices, expected-domain provenance, initial-value
+source, the unsolved coordinate polynomial, and the relevant target
+coordinate. Candidate ids are scoped to one CSV because each test executable
+is a separate process. This metadata is not constructed when the observer is
+off, and it does not alter the returned legacy result or the default strategy.
+
+`analyze_root_geometry.py` uses the enriched fields to reconstruct the local
+curve point at each successful scalar return and at the decimal local
+reference:
+
+```sh
+python3 test/analyze_root_geometry.py \
+  --expect-rows 120192 \
+  --require-complete-reference --require-complete-metadata \
+  "$audit_dir/cutcell.csv" \
+  "$audit_dir/interface-graph.csv" \
+  "$audit_dir/mars-selected-hybrid.csv" \
+  "$audit_dir/xor-area.csv"
+```
+
+All 94,468 grid-line and 25,656 point-location rows had complete metadata and
+distinct per-file candidate ids; all local references refined. Grid-line
+insertion/rejection agreed with the local reference for every successful
+legacy, Newton, endpoint-secant, local-secant, and hybrid result. Point-location
+parameter handling likewise had zero action mismatches: the reference actions
+were 25,639 interior, eight lower clamps, and nine upper clamps. No actual
+second-attempt root call occurred in this corpus.
+
+The point-location local normal-sign/ON relation had zero mismatches for every
+successful result: 25,656 legacy, Newton, endpoint-secant, and hybrid returns,
+and 25,644 local-secant returns. This reproduces one candidate's local
+tolerance and normal rule, including the production candidate convention
+`aim={query_x, curve_y(parameter)}`; it does not replay global closest-candidate
+selection or prove the final point-location result.
+
+Using the recorded scalar residual tolerance only as a diagnostic denominator,
+the two-coordinate curve-point drift exceeded that value in 1,224 legacy and
+2,478 hybrid grid-line calls, and in 190 legacy and 1,125 hybrid point-location
+calls. The corresponding maximum absolute drifts were `5.09423e-15`,
+`1.70642e-14`, `1.57775e-9`, and `1.83508e-9`. These counts are not geometry
+failures because no production geometry tolerance has been defined by this
+comparison. They show why scalar residual tolerance, parameter error, local
+curve-point drift, candidate selection, and final caller classification must
+remain separate evidence layers.
 
 ## Replay the real root workload
 
@@ -400,6 +460,14 @@ planning, not portable performance claims:
   scale-normalized residual consistency from parameter accuracy, and separates
   algebraic convergence from floating evaluation floors. These are constructed
   functions rather than recorded production root calls;
+- corrected long-double-text stopping analysis retains zero requested-residual
+  violations but records 27 local references just outside their strict domain
+  and only 2,141/1,948 legacy/hybrid returns below the 64-bit Horner model. The
+  enriched 120,192-row corpus has complete local geometry metadata for all
+  94,468 grid-line and 25,656 point-location rows. All successful methods have
+  zero local caller-action changes, and point-location has zero local
+  normal-relation changes; curve-point drift counts remain diagnostic rather
+  than production geometry failures or a global closest-candidate proof;
 - 12 alternating pairs: `TestCutCell` hybrid median was 2.39% slower and
   `TestInterfaceGraph` differed by 0.07%, so neither short test demonstrated an
   end-to-end speedup;

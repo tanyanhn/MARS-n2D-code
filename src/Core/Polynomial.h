@@ -252,11 +252,13 @@ inline CoefType root(const Polynomial<Order, CoefType> &poly, Real x0, Real tol,
 template <class CoefType, int Order>
 inline CoefType auditedRoot(const Polynomial<Order, CoefType> &poly, Real x0,
                             Real tol, int maxIter, ScalarRootCallSite callSite,
-                            Real lowerBound, Real upperBound) {
+                            Real lowerBound, Real upperBound,
+                            const ScalarRootAuditMetadata *metadata = nullptr) {
   if (scalarRootAuditObserver() == nullptr) return root(poly, x0, tol, maxIter);
 
   ScalarRootAuditRecord record;
   record.callSite = callSite;
+  if (metadata != nullptr) record.metadata = *metadata;
   record.coefficientCount = Order;
   record.coefficients.reserve(Order);
   for (int i = 0; i < Order; ++i)
@@ -283,17 +285,17 @@ inline CoefType auditedRoot(const Polynomial<Order, CoefType> &poly, Real x0,
 }
 
 template <class CoefType, int Order>
-inline CoefType configuredRoot(const Polynomial<Order, CoefType> &poly, Real x0,
-                               Real tol, int maxIter,
-                               ScalarRootCallSite callSite, Real lowerBound,
-                               Real upperBound) {
+inline CoefType configuredRoot(
+    const Polynomial<Order, CoefType> &poly, Real x0, Real tol, int maxIter,
+    ScalarRootCallSite callSite, Real lowerBound, Real upperBound,
+    const ScalarRootAuditMetadata *metadata = nullptr) {
   // CSV audit mode intentionally preserves the legacy reference path. A/B
   // timing and hybrid-result tests must run without MARS_ROOT_AUDIT_CSV.
   if (scalarRootStrategy() == ScalarRootStrategy::LegacyNewton ||
       !scalarRootCallSiteSupportsHybrid(callSite) ||
       scalarRootAuditObserver() != nullptr)
-    return auditedRoot(poly, x0, tol, maxIter, callSite, lowerBound,
-                       upperBound);
+    return auditedRoot(poly, x0, tol, maxIter, callSite, lowerBound, upperBound,
+                       metadata);
 
   ScalarRootOptions secantOptions;
   secantOptions.residualTolerance = tol;

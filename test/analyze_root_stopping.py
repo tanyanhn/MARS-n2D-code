@@ -42,8 +42,15 @@ def binary64_decimal(text):
     return Decimal.from_float(float(text))
 
 
+def recorded_coefficient_decimal(text):
+    # The audited local polynomials use long-double coefficients and are
+    # written with long-double max_digits10. Decimal preserves that recorded
+    # value instead of silently rounding it through Python's binary64 float.
+    return Decimal(text)
+
+
 def parse_coefficients(row):
-    return [binary64_decimal(value)
+    return [recorded_coefficient_decimal(value)
             for value in row["coefficients"].split(";")]
 
 
@@ -71,7 +78,7 @@ def absolute_term_sum(coefficients, parameter):
     return total
 
 
-def horner_roundoff_bound(coefficients, parameter, significand_bits=53):
+def horner_roundoff_bound(coefficients, parameter, significand_bits=64):
     degree = max(0, len(coefficients) - 1)
     operation_count = 2 * degree
     if operation_count == 0:
@@ -136,7 +143,7 @@ def quantile(values, probability):
 class AlgorithmMetrics:
     compared: int = 0
     exact_residual_violations: int = 0
-    within_binary64_horner_bound: int = 0
+    within_recorded_horner_bound: int = 0
     within_parameter_floor_model: int = 0
     normalized_parameter_over_threshold: int = 0
     normalized_parameter_differences: list = field(default_factory=list)
@@ -155,7 +162,7 @@ class AlgorithmMetrics:
         self.compared += 1
         self.exact_residual_violations += (
             exact_residual > requested_tolerance)
-        self.within_binary64_horner_bound += exact_residual <= roundoff_bound
+        self.within_recorded_horner_bound += exact_residual <= roundoff_bound
         if reference.derivative != 0:
             parameter_floor = roundoff_bound / abs(reference.derivative)
             self.within_parameter_floor_model += (
@@ -176,7 +183,7 @@ def available_algorithms(fieldnames):
             specification[3] in fieldnames]
 
 
-def analyze(paths, precision=80, normalized_parameter_threshold=1e-8):
+def _analyze(paths, precision, normalized_parameter_threshold):
     threshold = Decimal.from_float(normalized_parameter_threshold)
     metrics = defaultdict(AlgorithmMetrics)
     call_counts = defaultdict(int)
@@ -251,6 +258,12 @@ def analyze(paths, precision=80, normalized_parameter_threshold=1e-8):
     }
 
 
+def analyze(paths, precision=80, normalized_parameter_threshold=1e-8):
+    with localcontext() as context:
+        context.prec = precision
+        return _analyze(paths, precision, normalized_parameter_threshold)
+
+
 def print_report(result):
     print(f"rows={result['total_rows']}")
     print(f"reference_failures={result['reference_failures']}")
@@ -268,13 +281,13 @@ def print_report(result):
     print("The normalized parameter threshold is a reporting value, not a "
           "production geometry tolerance.")
     print("The local reference refines the legacy-returned root for the "
-          "reconstructed binary64 polynomial; it is not a global root or "
+          "recorded long-double-coefficient polynomial; it is not a global root or "
           "geometry certificate.")
-    print("The Horner bound is a standard binary64 evaluation model. ULP "
+    print("The Horner bound is a standard 64-significand-bit evaluation model. ULP "
           "counts can be extremely large when a recorded return is zero.")
     print()
     print("| group | algorithm | compared | exact residual > request | "
-          "within binary64 Horner bound | within parameter-floor model | "
+          "within recorded Horner model | within parameter-floor model | "
           "parameter > threshold | parameter/domain p99 | maximum | "
           "ULP p99 | maximum | normalized residual maximum |")
     print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
@@ -287,7 +300,7 @@ def print_report(result):
             print(
                 f"| {group} | {algorithm} | {item.compared} | "
                 f"{item.exact_residual_violations} | "
-                f"{item.within_binary64_horner_bound} | "
+                f"{item.within_recorded_horner_bound} | "
                 f"{item.within_parameter_floor_model} | "
                 f"{item.normalized_parameter_over_threshold} | "
                 f"{quantile(item.normalized_parameter_differences, 0.99):.6g} | "

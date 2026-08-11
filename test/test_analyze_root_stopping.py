@@ -23,6 +23,12 @@ class RootStoppingAuditTest(unittest.TestCase):
                         Decimal("1e-15"))
         self.assertLess(reference.residual, Decimal("1e-60"))
         self.assertNotEqual(audit.binary64_decimal("0.1"), Decimal("0.1"))
+        coefficient_text = "0.999993526703896740138"
+        self.assertEqual(audit.recorded_coefficient_decimal(coefficient_text),
+                         Decimal(coefficient_text))
+        self.assertNotEqual(
+            audit.recorded_coefficient_decimal(coefficient_text),
+            audit.binary64_decimal(coefficient_text))
 
     def test_horner_bound_covers_exact_binary_root(self):
         coefficients = [audit.binary64_decimal("-0.375"), Decimal(1)]

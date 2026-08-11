@@ -41,6 +41,11 @@ add_test(
   COMMAND ${Python3_EXECUTABLE} -B
           ${CMAKE_CURRENT_SOURCE_DIR}/test_analyze_root_stopping.py
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(
+  NAME RootGeometryAuditAnalysis
+  COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/test_analyze_root_geometry.py
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 # set(LIST_TEST TestCurveFactory TestBA TestIT TestFL TestIT)
 set(LIST_TEST)
