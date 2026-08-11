@@ -87,9 +87,24 @@ wrong identity, interval escape, scalar failure, residual mismatch, and
 geometry-postcondition failure. It accepts neither a competing zero with a
 small residual nor an arbitrary zero of a coincident function. A controlled
 even-contact result is accepted, while another same-sign candidate retains its
-structured secant domain failure. This contract consumes upstream isolation
-evidence; it does not generate candidates or certify that a sampling algorithm
-found every root.
+structured secant domain failure. The acceptance contract itself consumes
+upstream isolation evidence rather than generating it.
+
+The same target now includes a separate evidence-generation scaffold. It first
+enumerates sign-change cells and same-sign `|f|` valleys from function values,
+then refines only those local proposals. A cubic-polynomial test oracle uses
+coefficient derivatives, critical points, and monotone subintervals to count
+the roots in each proposal. Only a proposal containing exactly one oracle root
+is promoted to the identity/interval contract. Three separated simple roots
+produce three contracts; a double contact plus a simple root produces one
+even-contact and one sign-change contract. The pair `0.5001,0.5002` remains one
+unresolved cluster at the chosen refinement budget while the separated root
+`0.9137` is retained. A positive valley is rejected as empty, and the zero
+polynomial is classified as nonisolated. The coefficient oracle is test-only;
+it neither supplies a production function-value certificate nor proves the
+proposal sampler complete. Its floating coefficient, residual, and duplicate-
+root tolerances are controlled test settings rather than exact algebraic
+certification thresholds.
 
 A deterministic resolution sweep holds the left root at `0.5001`, varies nine
 root separations from `1e-5` through `1e-1`, and varies zero through six
@@ -266,11 +281,12 @@ planning, not portable performance claims:
   roots. Restricting the expected domain to a single candidate root removes
   those wrong-root successes but leaves 16/380 and 101/380 structured domain
   failures; candidate isolation and local convergence remain separate duties;
-- the four-case candidate-certificate contract accepts a matching simple root
-  and a controlled even contact, rejects a residual-successful competing root,
-  and distinguishes wrong identity, ambiguity, nonisolation, scalar/domain
-  failure, tolerance mismatch, geometry mismatch, and invalid intervals. It is
-  an interface test, not a production isolator or a completeness certificate;
+- the seven-case, 171-assertion candidate-evidence target retains the four
+  contract checks and adds oracle-checked proposal generation. It promotes
+  separated simple/even roots, keeps the close pair unresolved, rejects a
+  positive valley, and classifies coincidence as nonisolated. The oracle is a
+  controlled cubic test reference, not a production isolator or a completeness
+  certificate;
 - 12 alternating pairs: `TestCutCell` hybrid median was 2.39% slower and
   `TestInterfaceGraph` differed by 0.07%, so neither short test demonstrated an
   end-to-end speedup;
