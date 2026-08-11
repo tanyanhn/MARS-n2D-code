@@ -53,6 +53,9 @@ endforeach(test)
 add_executable(RootFindingBenchmark RootFindingBenchmark.cpp)
 target_link_libraries(RootFindingBenchmark ${MAIN_LIB} fmt::fmt)
 
+add_executable(RootFindingReplayBenchmark RootFindingReplayBenchmark.cpp)
+target_link_libraries(RootFindingReplayBenchmark ${MAIN_LIB} fmt::fmt)
+
 add_executable(
   UnitTest
   UnitTest.cpp

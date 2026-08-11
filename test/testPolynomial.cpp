@@ -15,6 +15,19 @@ void captureRootCall(const ScalarRootAuditRecord& record) {
 void throwingRootObserver(const ScalarRootAuditRecord&) {
   throw std::runtime_error("observer failure");
 }
+
+class ScalarRootStrategyGuard {
+ public:
+  explicit ScalarRootStrategyGuard(ScalarRootStrategy strategy)
+      : previous_(scalarRootStrategy()) {
+    setScalarRootStrategy(strategy);
+  }
+
+  ~ScalarRootStrategyGuard() { setScalarRootStrategy(previous_); }
+
+ private:
+  ScalarRootStrategy previous_;
+};
 }  // namespace
 
 TEST_CASE("Polynomial::translate", "[Poly][Op]") {
@@ -244,6 +257,53 @@ TEST_CASE("Structured scalar root finding", "[Poly][RootFinding]") {
   SECTION("legacy root API remains available") {
     Polynomial<2, Real> polynomial{-1, 1};
     REQUIRE(std::abs(root(polynomial, 2, 1e-12, 10) - 1) < 1e-12);
+  }
+
+  SECTION("configured strategy only enables hybrid at approved call sites") {
+    Polynomial<3, Real> polynomial{2, -3, 1};
+    ScalarRootStrategyGuard strategy(
+        ScalarRootStrategy::EndpointSecantNewtonFallback);
+
+    const Real gridRoot =
+        configuredRoot(polynomial, 1.9, 1e-12, 100,
+                       ScalarRootCallSite::GridLineSpline, 0.5, 1.5);
+    const Real xorRoot =
+        configuredRoot(polynomial, 1.9, 1e-12, 100,
+                       ScalarRootCallSite::XorAreaGeneral, 0.5, 1.5);
+
+    REQUIRE(std::abs(gridRoot - 1) < 1e-10);
+    REQUIRE(std::abs(xorRoot - 2) < 1e-10);
+  }
+
+  SECTION("configured hybrid falls back to legacy-style Newton") {
+    Polynomial<4, Real> polynomial{
+        -1.44800046752990851928e-06, 0.0155187050594431663608,
+        -14.0574862296960070296, 276.565767559580990564};
+    ScalarRootStrategyGuard strategy(
+        ScalarRootStrategy::EndpointSecantNewtonFallback);
+
+    const Real value = configuredRoot(
+        polynomial, 0.000280634798425229560308, 2e-16, 200,
+        ScalarRootCallSite::GridLineSpline, 0, 0.000561269596850459120616);
+
+    REQUIRE(std::abs(value - 0.000102873946068592325145) < 1e-15);
+  }
+
+  SECTION("audit mode preserves the legacy reference under hybrid config") {
+    Polynomial<3, Real> polynomial{2, -3, 1};
+    ScalarRootStrategyGuard strategy(
+        ScalarRootStrategy::EndpointSecantNewtonFallback);
+    observedRootCallCount = 0;
+    const auto previousObserver = scalarRootAuditObserver();
+    setScalarRootAuditObserver(&captureRootCall);
+    const Real value =
+        configuredRoot(polynomial, 1.9, 1e-12, 100,
+                       ScalarRootCallSite::GridLineSpline, 0.5, 1.5);
+    setScalarRootAuditObserver(previousObserver);
+
+    REQUIRE(std::abs(value - 2) < 1e-10);
+    REQUIRE(observedRootCallCount == 1);
+    REQUIRE(observedRootCall.legacyStatus == ScalarRootLegacyStatus::Returned);
   }
 
   SECTION("opt-in audit observer captures an unchanged legacy call") {

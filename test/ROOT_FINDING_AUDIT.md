@@ -1,9 +1,20 @@
 # Root-finding audit workflow
 
-This branch keeps the existing `root/fzero` implementation as the production
-result. The audit wrapper is inactive unless `MARS_ROOT_AUDIT_CSV` names an
-output file. When enabled, the test-side observer records the unchanged legacy
-result and evaluates four shadow candidates on the same polynomial:
+The default production strategy remains the existing `root/fzero`
+implementation. Setting `MARS_ROOT_STRATEGY=hybrid` enables endpoint secant
+with a legacy-style Newton fallback at two approved call sites only:
+
+- grid-line/spline intersection in CutCell;
+- point location.
+
+Curve comparison and all xor-area branches continue to use legacy Newton. The
+hybrid implementation constructs the derivative polynomial lazily, only after
+secant fails. Any unknown or unset strategy value selects legacy Newton.
+
+The audit wrapper is inactive unless `MARS_ROOT_AUDIT_CSV` names an output
+file. Audit mode intentionally returns the unchanged legacy result even if the
+hybrid runtime strategy was requested. The test-side observer evaluates four
+shadow candidates on the same polynomial:
 
 1. domain-constrained backtracking Newton from the production initial value;
 2. domain-constrained secant from the local interval endpoints;
@@ -13,9 +24,8 @@ result and evaluates four shadow candidates on the same polynomial:
    production initial value if the secant phase does not converge.
 
 The fourth policy preserves both phase results and accumulates their function,
-derivative, iteration, and backtracking counts. It is still a shadow policy: its
-root is not returned to CutCell, point location, curve comparison, or xor-area
-code.
+derivative, iteration, and backtracking counts. Its audit result is never
+returned to geometry code.
 
 ## Build and short regression
 
@@ -27,8 +37,20 @@ ctest --test-dir build --output-on-failure \
 
 `testPolynomial` includes synthetic success/failure cases and a polynomial
 captured from a real grid-line call where endpoint secant leaves the local
-parameter interval. `RootFindingAuditCorpus` exercises vertical, horizontal,
-and general-line branches in `xorArea`.
+parameter interval. It also verifies call-site gating, fallback, and the
+audit-always-legacy rule. `RootFindingAuditCorpus` exercises vertical,
+horizontal, and general-line branches in `xorArea`, then directly compares
+legacy and hybrid CutCell topology and coefficients.
+
+Run the short geometry tests in both production modes with CSV auditing off:
+
+```sh
+ctest --test-dir build --output-on-failure \
+  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus)$'
+MARS_ROOT_STRATEGY=hybrid \
+  ctest --test-dir build --output-on-failure \
+    -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus)$'
+```
 
 ## Collect audit CSV files
 
@@ -65,3 +87,47 @@ The default ratio is the local synthetic Horner microbenchmark result, not a
 portable constant. The analyzer reports evaluation-count estimates and root
 differences; these do not replace geometry-level equivalence checks or repeated
 end-to-end timing with auditing disabled.
+
+## Replay the real root workload
+
+`RootFindingReplayBenchmark` removes geometry and CSV parsing from the timed
+region, then alternates legacy and hybrid passes over the recorded polynomial,
+initial value, tolerance, domain, and call-site data:
+
+```sh
+cmake --build build --target RootFindingReplayBenchmark
+./build/test/RootFindingReplayBenchmark \
+  "$audit_dir/mars-selected.csv" 9 5000000
+```
+
+The last argument is the approximate number of root calls in each timed pass.
+This benchmark measures the root kernel. It must not be reported as end-to-end
+MARS acceleration.
+
+## Local validation result (2026-08-11)
+
+These measurements describe one release build and are evidence for experiment
+planning, not portable performance claims:
+
+- two independent replays of 115,877 supported calls from the dynamic Pig15
+  MARS audit: legacy `70.23--72.19 ns/call`, hybrid
+  `39.42--40.27 ns/call` (43.9--44.2% lower kernel time);
+- maximum legacy/hybrid parameter difference in that replay:
+  `1.835e-9`; both returned roots met their requested residual criterion;
+- 12 alternating pairs: `TestCutCell` hybrid median was 2.39% slower and
+  `TestInterfaceGraph` differed by 0.07%, so neither short test demonstrated an
+  end-to-end speedup;
+- two post-warm-up alternating dynamic Pig15 pairs differed by -0.06% and
+  +0.59%; a fixed-seed pair was 64.30 s legacy and 65.34 s hybrid. These values
+  are within run-to-run/system variation and do not demonstrate end-to-end
+  acceleration;
+- the fixed-seed Pig15 summary file was byte-identical. Initial and final
+  CutCell dumps had identical topology and value counts. Their maximum absolute
+  numeric differences were `1.342e-10` and `7.716e-11`, with RMS differences
+  `1.709e-13` and `1.548e-13`, respectively.
+
+The apparent conflict is an Amdahl-law result: although the isolated root
+kernel is materially faster, saving roughly 32 ns on about 116 thousand calls
+is only a few milliseconds in a roughly 65-second interface-tracking run. A
+larger end-to-end gain requires either many more root calls, a more expensive
+derivative/function model, or optimization of a higher-cost MARS stage.

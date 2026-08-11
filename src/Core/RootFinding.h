@@ -3,12 +3,50 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <vector>
 
 #include "Config.h"
 
 enum class ScalarRootMethod { BacktrackingNewton, Secant };
+
+enum class ScalarRootStrategy { LegacyNewton, EndpointSecantNewtonFallback };
+
+inline const char *scalarRootStrategyName(
+    ScalarRootStrategy strategy) noexcept {
+  switch (strategy) {
+    case ScalarRootStrategy::LegacyNewton:
+      return "legacy";
+    case ScalarRootStrategy::EndpointSecantNewtonFallback:
+      return "hybrid";
+  }
+  return "unknown";
+}
+
+inline ScalarRootStrategy scalarRootStrategyFromEnvironment() noexcept {
+  const char *value = std::getenv("MARS_ROOT_STRATEGY");
+  if (value != nullptr &&
+      (std::strcmp(value, "hybrid") == 0 ||
+       std::strcmp(value, "endpoint_secant_newton_fallback") == 0))
+    return ScalarRootStrategy::EndpointSecantNewtonFallback;
+  return ScalarRootStrategy::LegacyNewton;
+}
+
+inline std::atomic<ScalarRootStrategy> &scalarRootStrategyStorage() {
+  static std::atomic<ScalarRootStrategy> strategy{
+      scalarRootStrategyFromEnvironment()};
+  return strategy;
+}
+
+inline ScalarRootStrategy scalarRootStrategy() noexcept {
+  return scalarRootStrategyStorage().load(std::memory_order_acquire);
+}
+
+inline void setScalarRootStrategy(ScalarRootStrategy strategy) noexcept {
+  scalarRootStrategyStorage().store(strategy, std::memory_order_release);
+}
 
 inline const char *scalarRootMethodName(ScalarRootMethod method) noexcept {
   switch (method) {
@@ -49,6 +87,12 @@ inline const char *scalarRootCallSiteName(
       return "xor_area_general";
   }
   return "unknown";
+}
+
+inline bool scalarRootCallSiteSupportsHybrid(
+    ScalarRootCallSite callSite) noexcept {
+  return callSite == ScalarRootCallSite::GridLineSpline ||
+         callSite == ScalarRootCallSite::PointLocation;
 }
 
 enum class ScalarRootLegacyStatus { Returned, Threw };

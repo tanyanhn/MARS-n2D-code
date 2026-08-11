@@ -283,6 +283,46 @@ inline CoefType auditedRoot(const Polynomial<Order, CoefType> &poly, Real x0,
 }
 
 template <class CoefType, int Order>
+inline CoefType configuredRoot(const Polynomial<Order, CoefType> &poly, Real x0,
+                               Real tol, int maxIter,
+                               ScalarRootCallSite callSite, Real lowerBound,
+                               Real upperBound) {
+  // CSV audit mode intentionally preserves the legacy reference path. A/B
+  // timing and hybrid-result tests must run without MARS_ROOT_AUDIT_CSV.
+  if (scalarRootStrategy() == ScalarRootStrategy::LegacyNewton ||
+      !scalarRootCallSiteSupportsHybrid(callSite) ||
+      scalarRootAuditObserver() != nullptr)
+    return auditedRoot(poly, x0, tol, maxIter, callSite, lowerBound,
+                       upperBound);
+
+  ScalarRootOptions secantOptions;
+  secantOptions.residualTolerance = tol;
+  secantOptions.maxIterations = maxIter;
+  secantOptions.maxBacktracks = static_cast<int>(newtonSubCount());
+  secantOptions.enforceDomain = true;
+  secantOptions.lowerBound = lowerBound;
+  secantOptions.upperBound = upperBound;
+  ScalarRootOptions newtonOptions = secantOptions;
+  newtonOptions.enforceDomain = false;
+
+  const auto secant = secantResult(poly, lowerBound, upperBound, secantOptions);
+  if (secant.converged()) return static_cast<CoefType>(secant.x);
+
+  // Construct the derivative only when secant actually needs the fallback.
+  // This is the production path whose cost is measured by the A/B tests.
+  const auto derivative = poly.der();
+  const auto newton =
+      backtrackingNewtonResult(poly, derivative, x0, newtonOptions);
+  if (!newton.converged())
+    throw std::runtime_error(fmt::v11::format(
+        "configured root strategy failed, secant status = {}, Newton status = "
+        "{}\n",
+        scalarRootStatusName(secant.status),
+        scalarRootStatusName(newton.status)));
+  return static_cast<CoefType>(newton.x);
+}
+
+template <class CoefType, int Order>
 inline ScalarRootResult rootResult(
     const Polynomial<Order, CoefType> &poly, Real x0,
     const ScalarRootOptions &options = ScalarRootOptions()) {
