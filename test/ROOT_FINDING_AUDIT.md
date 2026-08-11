@@ -61,6 +61,23 @@ that must fail the residual postcondition. Multiple candidates are reported as
 ambiguous. The fixed sampling grid is not a certified-complete intersection
 detector and is not used by production geometry code.
 
+Additional boundary tests place two simple roots inside one unsampled cell.
+The fixed grid reports one same-side valley candidate rather than two roots;
+with a third visible root, it localizes the visible sign change while the close
+pair remains hidden. A positive flat-bottom valley returns no candidate, and
+nearly equal nonconstant values exercise the explicit secant-denominator
+failure. These are counterexamples to sampling completeness, not production
+defects.
+
+The same test target contains a function-value-only safeguarded prototype for
+an already isolated sign-changing bracket. It accepts a secant candidate only
+when the point is safely inside the bracket and otherwise bisects. This keeps
+every evaluated parameter in the bracket for the recorded overshoot polynomial
+and an odd multiple root. It rejects an even-root interval with equal endpoint
+signs, so the prototype does not replace same-side multiple-root analysis or
+candidate geometry. It is a test scaffold rather than Brent's method and is not
+called by production code.
+
 Run the short geometry tests in both production modes with CSV auditing off:
 
 ```sh

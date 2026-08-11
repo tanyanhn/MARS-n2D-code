@@ -26,6 +26,130 @@ struct FunctionValueSeed {
   int functionEvaluations = 0;
 };
 
+enum class BracketedFunctionValueStatus {
+  Converged,
+  InvalidBracket,
+  NonFiniteValue,
+  Stagnated,
+  MaxIterations
+};
+
+struct BracketedFunctionValueResult {
+  BracketedFunctionValueStatus status =
+      BracketedFunctionValueStatus::MaxIterations;
+  Real x = std::numeric_limits<Real>::quiet_NaN();
+  Real fx = std::numeric_limits<Real>::quiet_NaN();
+  Real lower = std::numeric_limits<Real>::quiet_NaN();
+  Real upper = std::numeric_limits<Real>::quiet_NaN();
+  Real minimumEvaluatedParameter = std::numeric_limits<Real>::infinity();
+  Real maximumEvaluatedParameter = -std::numeric_limits<Real>::infinity();
+  int iterations = 0;
+  int functionEvaluations = 0;
+  int secantSteps = 0;
+  int bisectionSteps = 0;
+
+  [[nodiscard]] bool converged() const noexcept {
+    return status == BracketedFunctionValueStatus::Converged;
+  }
+};
+
+template <class Function>
+BracketedFunctionValueResult safeguardedBracketedSecant(
+    const Function& function, Real lower, Real upper, Real residualTolerance,
+    int maxIterations = 100, Real endpointGuardFraction = 0.1) {
+  REQUIRE(lower < upper);
+  REQUIRE(residualTolerance >= 0);
+  REQUIRE(maxIterations >= 0);
+  REQUIRE(endpointGuardFraction >= 0);
+  REQUIRE(endpointGuardFraction < 0.5);
+
+  BracketedFunctionValueResult result;
+  result.lower = lower;
+  result.upper = upper;
+  auto evaluate = [&](Real parameter) {
+    result.minimumEvaluatedParameter =
+        std::min(result.minimumEvaluatedParameter, parameter);
+    result.maximumEvaluatedParameter =
+        std::max(result.maximumEvaluatedParameter, parameter);
+    ++result.functionEvaluations;
+    return function(parameter);
+  };
+
+  Real lowerValue = evaluate(lower);
+  Real upperValue = evaluate(upper);
+  if (!std::isfinite(lowerValue) || !std::isfinite(upperValue)) {
+    result.status = BracketedFunctionValueStatus::NonFiniteValue;
+    return result;
+  }
+  if (std::abs(lowerValue) <= residualTolerance) {
+    result.status = BracketedFunctionValueStatus::Converged;
+    result.x = lower;
+    result.fx = lowerValue;
+    return result;
+  }
+  if (std::abs(upperValue) <= residualTolerance) {
+    result.status = BracketedFunctionValueStatus::Converged;
+    result.x = upper;
+    result.fx = upperValue;
+    return result;
+  }
+  if (std::signbit(lowerValue) == std::signbit(upperValue)) {
+    result.status = BracketedFunctionValueStatus::InvalidBracket;
+    return result;
+  }
+
+  for (int iteration = 1; iteration <= maxIterations; ++iteration) {
+    const Real width = upper - lower;
+    const Real denominator = upperValue - lowerValue;
+    Real candidate = upper - upperValue * width / denominator;
+    const Real guardedLower = lower + endpointGuardFraction * width;
+    const Real guardedUpper = upper - endpointGuardFraction * width;
+    const bool useBisection = !std::isfinite(candidate) ||
+                              candidate <= guardedLower ||
+                              candidate >= guardedUpper;
+    if (useBisection) {
+      candidate = lower + width / 2;
+      ++result.bisectionSteps;
+    } else {
+      ++result.secantSteps;
+    }
+    if (!(candidate > lower && candidate < upper)) {
+      result.status = BracketedFunctionValueStatus::Stagnated;
+      result.lower = lower;
+      result.upper = upper;
+      return result;
+    }
+
+    const Real candidateValue = evaluate(candidate);
+    result.x = candidate;
+    result.fx = candidateValue;
+    result.iterations = iteration;
+    if (!std::isfinite(candidateValue)) {
+      result.status = BracketedFunctionValueStatus::NonFiniteValue;
+      return result;
+    }
+    if (std::abs(candidateValue) <= residualTolerance) {
+      result.status = BracketedFunctionValueStatus::Converged;
+      result.lower = lower;
+      result.upper = upper;
+      return result;
+    }
+
+    if (std::signbit(lowerValue) != std::signbit(candidateValue)) {
+      upper = candidate;
+      upperValue = candidateValue;
+    } else {
+      lower = candidate;
+      lowerValue = candidateValue;
+    }
+    result.lower = lower;
+    result.upper = upper;
+  }
+
+  result.status = BracketedFunctionValueStatus::MaxIterations;
+  return result;
+}
+
 template <class Function>
 FunctionValueSeed selectFunctionValueSeed(const Function& function, Real lower,
                                           Real upper, int gridCells = 8,
@@ -277,4 +401,109 @@ TEST_CASE(
   options.upperBound = 1;
   const auto result = secantResult(noRoot, seed.x0, seed.x1, options);
   REQUIRE_FALSE(result.converged());
+}
+
+TEST_CASE("Fixed sampling can hide root pairs and visible-root competition",
+          "[RootFinding][SeedLocalization][SamplingBoundary]") {
+  constexpr Real hiddenRoot0 = 0.5001;
+  constexpr Real hiddenRoot1 = 0.5002;
+  const auto hiddenPair = [](Real parameter) {
+    return (parameter - hiddenRoot0) * (parameter - hiddenRoot1);
+  };
+  const auto pairSeed = selectFunctionValueSeed(hiddenPair, 0, 1, 8, 3);
+  INFO("hidden-pair seed kind="
+       << static_cast<int>(pairSeed.kind) << ", localized interval=["
+       << pairSeed.localizedLower << "," << pairSeed.localizedUpper << "]");
+  REQUIRE(pairSeed.kind == FunctionValueSeedKind::SameSideDescent);
+  REQUIRE(pairSeed.localizedLower < hiddenRoot0);
+  REQUIRE(pairSeed.localizedUpper > hiddenRoot1);
+  REQUIRE(pairSeed.localizedUpper - pairSeed.localizedLower >
+          hiddenRoot1 - hiddenRoot0);
+
+  constexpr Real visibleRoot = 0.9137;
+  const auto competingRoots = [](Real parameter) {
+    return (parameter - hiddenRoot0) * (parameter - hiddenRoot1) *
+           (parameter - visibleRoot);
+  };
+  const auto visibleSeed = selectFunctionValueSeed(competingRoots, 0, 1, 8, 3);
+  REQUIRE(visibleSeed.kind == FunctionValueSeedKind::UniqueSignChange);
+  REQUIRE(visibleSeed.x0 > 0.8);
+  REQUIRE(visibleSeed.x0 < visibleRoot);
+  REQUIRE(visibleSeed.x1 > visibleRoot);
+
+  const auto visibleResult = safeguardedBracketedSecant(
+      competingRoots, visibleSeed.x0, visibleSeed.x1, 1e-14, 100);
+  REQUIRE(visibleResult.converged());
+  REQUIRE(std::abs(visibleResult.x - visibleRoot) <= 1e-10);
+  REQUIRE(visibleResult.minimumEvaluatedParameter >= visibleSeed.x0);
+  REQUIRE(visibleResult.maximumEvaluatedParameter <= visibleSeed.x1);
+}
+
+TEST_CASE("Flat valleys and nearly equal values retain explicit failures",
+          "[RootFinding][SeedLocalization][FinitePrecisionBoundary]") {
+  constexpr Real center = 0.5;
+  constexpr Real halfWidth = 0.03;
+  constexpr Real minimum = 1e-6;
+  const auto positivePlateau = [](Real parameter) {
+    const Real outsideDistance =
+        std::max<Real>(0, std::abs(parameter - center) - halfWidth);
+    return minimum + outsideDistance * outsideDistance;
+  };
+  const auto plateauSeed = selectFunctionValueSeed(positivePlateau, 0, 1, 8, 3);
+  REQUIRE(plateauSeed.kind == FunctionValueSeedKind::NoCandidate);
+
+  constexpr Real doubleRoot = 0.375;
+  const auto nearlySymmetricDoubleRoot = shiftedMonomial(doubleRoot, 2);
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-30;
+  options.secantDenominatorTolerance = 1e-14;
+  options.maxIterations = 100;
+  options.enforceDomain = true;
+  options.lowerBound = 0;
+  options.upperBound = 1;
+  const auto denominatorFailure =
+      secantResult(nearlySymmetricDoubleRoot, doubleRoot - 0.1,
+                   doubleRoot + 0.1 + 1e-14, options);
+  REQUIRE(denominatorFailure.status ==
+          ScalarRootStatus::SecantDenominatorTooSmall);
+}
+
+TEST_CASE("Bracket protection preserves the domain for sign-changing roots",
+          "[RootFinding][SeedLocalization][BracketProtection]") {
+  const Polynomial<4, Real> recordedOvershoot{
+      -1.44800046752990851928e-06, 0.0155187050594431663608,
+      -14.0574862296960070296, 276.565767559580990564};
+  constexpr Real lowerBound = 0;
+  constexpr Real upperBound = 0.000561269596850459120616;
+  constexpr Real referenceRoot = 0.000102873946068592325145;
+  const auto recordedSeed =
+      selectFunctionValueSeed(recordedOvershoot, lowerBound, upperBound, 8, 3);
+  REQUIRE(recordedSeed.kind == FunctionValueSeedKind::UniqueSignChange);
+  const auto recordedResult = safeguardedBracketedSecant(
+      recordedOvershoot, recordedSeed.x0, recordedSeed.x1, 2e-16, 100);
+  INFO("recorded protected steps: secant=" << recordedResult.secantSteps
+                                           << ", bisection="
+                                           << recordedResult.bisectionSteps);
+  REQUIRE(recordedResult.converged());
+  REQUIRE(std::abs(recordedResult.x - referenceRoot) <= 1e-14);
+  REQUIRE(recordedResult.minimumEvaluatedParameter >= lowerBound);
+  REQUIRE(recordedResult.maximumEvaluatedParameter <= upperBound);
+
+  constexpr Real oddRoot = 0.373123;
+  const auto oddMultipleRoot = shiftedMonomial(oddRoot, 3);
+  const auto oddResult =
+      safeguardedBracketedSecant(oddMultipleRoot, 0.1, 0.8, 1e-18, 200);
+  INFO("odd-root protected steps: secant="
+       << oddResult.secantSteps << ", bisection=" << oddResult.bisectionSteps);
+  REQUIRE(oddResult.converged());
+  REQUIRE(oddResult.secantSteps > 0);
+  REQUIRE(oddResult.bisectionSteps > 0);
+  REQUIRE(oddResult.minimumEvaluatedParameter >= 0.1);
+  REQUIRE(oddResult.maximumEvaluatedParameter <= 0.8);
+
+  const auto evenMultipleRoot = shiftedMonomial(oddRoot, 2);
+  const auto invalidEvenBracket =
+      safeguardedBracketedSecant(evenMultipleRoot, 0.1, 0.8, 1e-18, 200);
+  REQUIRE(invalidEvenBracket.status ==
+          BracketedFunctionValueStatus::InvalidBracket);
 }
