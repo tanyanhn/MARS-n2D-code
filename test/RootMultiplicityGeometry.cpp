@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <vector>
 
 #include "Core/Curve.h"
@@ -211,6 +212,87 @@ EvenModelRatioAssessment assessEvenMonomialRatio(int evenMultiplicity,
 auto shiftedMonomial(Real root, int multiplicity) {
   return
       [=](Real parameter) { return std::pow(parameter - root, multiplicity); };
+}
+
+struct SecantBasinSummary {
+  std::vector<int> convergedByRoot;
+  int residualOnlySuccesses = 0;
+  int outsideDomain = 0;
+  int denominatorFailures = 0;
+  int maxIterations = 0;
+  int otherFailures = 0;
+
+  [[nodiscard]] int total() const {
+    return residualOnlySuccesses + outsideDomain + denominatorFailures +
+           maxIterations + otherFailures +
+           std::accumulate(convergedByRoot.begin(), convergedByRoot.end(), 0);
+  }
+};
+
+SecantBasinSummary scanSecantBasins(const Polynomial<4, Real>& polynomial,
+                                    const std::vector<Real>& roots,
+                                    Real sampleLower, Real sampleUpper,
+                                    Real domainLower, Real domainUpper,
+                                    int sampleCount = 20) {
+  REQUIRE(sampleLower >= domainLower);
+  REQUIRE(sampleUpper <= domainUpper);
+  REQUIRE(sampleLower < sampleUpper);
+  REQUIRE(sampleCount >= 2);
+
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-14;
+  options.maxIterations = 200;
+  options.enforceDomain = true;
+  options.lowerBound = domainLower;
+  options.upperBound = domainUpper;
+
+  std::vector<Real> samples;
+  samples.reserve(sampleCount);
+  const Real step = (sampleUpper - sampleLower) / sampleCount;
+  for (int index = 0; index < sampleCount; ++index)
+    samples.push_back(sampleLower + (index + 0.5) * step);
+
+  SecantBasinSummary summary;
+  summary.convergedByRoot.resize(roots.size());
+  // The assignment radius is a test reporting tolerance, not a geometry-space
+  // acceptance rule for a multiple root.
+  constexpr Real rootAssignmentTolerance = 1e-6;
+  for (int first = 0; first < sampleCount; ++first) {
+    for (int second = 0; second < sampleCount; ++second) {
+      if (first == second) continue;
+      const auto result = secantRootResult(polynomial, samples[first],
+                                           samples[second], options);
+      if (result.converged()) {
+        const auto nearest = std::min_element(
+            roots.begin(), roots.end(), [&](Real lhs, Real rhs) {
+              return std::abs(result.x - lhs) < std::abs(result.x - rhs);
+            });
+        if (nearest != roots.end() &&
+            std::abs(result.x - *nearest) <= rootAssignmentTolerance) {
+          ++summary.convergedByRoot[std::distance(roots.begin(), nearest)];
+        } else {
+          ++summary.residualOnlySuccesses;
+        }
+        continue;
+      }
+
+      switch (result.status) {
+        case ScalarRootStatus::OutsideDomain:
+          ++summary.outsideDomain;
+          break;
+        case ScalarRootStatus::SecantDenominatorTooSmall:
+          ++summary.denominatorFailures;
+          break;
+        case ScalarRootStatus::MaxIterations:
+          ++summary.maxIterations;
+          break;
+        default:
+          ++summary.otherFailures;
+          break;
+      }
+    }
+  }
+  return summary;
 }
 }  // namespace
 
@@ -750,13 +832,14 @@ TEST_CASE("Odd multiple roots distinguish theorem exclusions from failures",
   REQUIRE(finiteTermination.x == Catch::Approx(root));
 }
 
-TEST_CASE("Recorded endpoint overshoot is a simple-root localization issue",
+TEST_CASE("Recorded endpoint overshoot is not a multiple-root ratio failure",
           "[RootFinding][InitialRatio][RecordedOvershoot]") {
   // This is the only strict-domain failure of the endpoint-secant strategy in
   // the 120192-call audit corpus.  Its root is simple, so the multiple-root
   // exceptional-ratio characterization does not explain the failure.  The
-  // full segment endpoints are not a certified near-root pair; a test-only
-  // pair localized on one side of the known reference root stays in-domain.
+  // full segment endpoints are not a certified near-root pair.  Later tests
+  // also show that they bracket the root, but raw secant does not preserve
+  // that bracket.  A test-only pair localized on one side stays in-domain.
   const Polynomial<4, Real> polynomial{
       -1.44800046752990851928e-06, 0.0155187050594431663608,
       -14.0574862296960070296, 276.565767559580990564};
@@ -800,4 +883,123 @@ TEST_CASE("Recorded endpoint overshoot is a simple-root localization issue",
     REQUIRE(iteration.x >= lowerBound);
     REQUIRE(iteration.x <= upperBound);
   }
+}
+
+TEST_CASE("Several candidate roots create distinct secant attraction basins",
+          "[RootFinding][AttractionBasin][WrongRoot]") {
+  // These are controlled cubic coordinate equations compatible with a local
+  // cubic spline segment, not recorded production geometry calls.  The middle
+  // root 0.5 is the intended target in the first scan; the double root 0.25 is
+  // the intended target in the second scan.
+  const Polynomial<4, Real> threeSimpleRoots{-0.09375, 0.6875, -1.5, 1};
+  const std::vector<Real> simpleRoots{0.25, 0.5, 0.75};
+  for (const Real root : simpleRoots)
+    REQUIRE(std::abs(threeSimpleRoots(root)) <= 1e-15);
+
+  const auto simpleScan =
+      scanSecantBasins(threeSimpleRoots, simpleRoots, 0, 1, 0, 1);
+  INFO("three-simple-root basins=" << simpleScan.convergedByRoot[0] << ","
+                                   << simpleScan.convergedByRoot[1] << ","
+                                   << simpleScan.convergedByRoot[2]
+                                   << ", outside=" << simpleScan.outsideDomain);
+  REQUIRE(simpleScan.total() == 380);
+  REQUIRE((simpleScan.convergedByRoot == std::vector<int>{96, 134, 96}));
+  REQUIRE(simpleScan.outsideDomain == 54);
+  REQUIRE(simpleScan.residualOnlySuccesses == 0);
+  REQUIRE(simpleScan.denominatorFailures == 0);
+  REQUIRE(simpleScan.maxIterations == 0);
+  REQUIRE(simpleScan.otherFailures == 0);
+
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-14;
+  options.maxIterations = 200;
+  options.enforceDomain = true;
+  options.lowerBound = 0;
+  options.upperBound = 1;
+  const auto wrongLeft =
+      secantRootResult(threeSimpleRoots, 0.025, 0.075, options);
+  const auto wrongRight =
+      secantRootResult(threeSimpleRoots, 0.025, 0.675, options);
+  REQUIRE(wrongLeft.converged());
+  REQUIRE(wrongRight.converged());
+  REQUIRE(std::abs(wrongLeft.x - 0.25) <= 1e-12);
+  REQUIRE(std::abs(wrongRight.x - 0.75) <= 1e-12);
+  REQUIRE(std::abs(wrongLeft.x - 0.5) >= 0.2);
+  REQUIRE(std::abs(wrongRight.x - 0.5) >= 0.2);
+
+  const Polynomial<4, Real> doubleAndSimpleRoot{-0.046875, 0.4375, -1.25, 1};
+  const std::vector<Real> mixedRoots{0.25, 0.75};
+  REQUIRE(std::abs(doubleAndSimpleRoot(0.25)) <= 1e-15);
+  REQUIRE(std::abs(derivativeAt(doubleAndSimpleRoot, 1, 0.25)) <= 1e-15);
+  REQUIRE(std::abs(derivativeAt(doubleAndSimpleRoot, 2, 0.25)) >= 0.5);
+  REQUIRE(std::abs(doubleAndSimpleRoot(0.75)) <= 1e-15);
+  REQUIRE(std::abs(derivativeAt(doubleAndSimpleRoot, 1, 0.75)) >= 0.1);
+
+  const auto mixedScan =
+      scanSecantBasins(doubleAndSimpleRoot, mixedRoots, 0, 1, 0, 1);
+  INFO("double/simple basins=" << mixedScan.convergedByRoot[0] << ","
+                               << mixedScan.convergedByRoot[1]
+                               << ", outside=" << mixedScan.outsideDomain);
+  REQUIRE(mixedScan.total() == 380);
+  REQUIRE((mixedScan.convergedByRoot == std::vector<int>{194, 94}));
+  REQUIRE(mixedScan.outsideDomain == 92);
+  REQUIRE(mixedScan.residualOnlySuccesses == 0);
+  REQUIRE(mixedScan.denominatorFailures == 0);
+  REQUIRE(mixedScan.maxIterations == 0);
+  REQUIRE(mixedScan.otherFailures == 0);
+
+  const auto wrongSimpleRoot =
+      secantRootResult(doubleAndSimpleRoot, 0.025, 0.475, options);
+  REQUIRE(wrongSimpleRoot.converged());
+  REQUIRE(std::abs(wrongSimpleRoot.x - 0.75) <= 1e-12);
+  REQUIRE(std::abs(wrongSimpleRoot.x - 0.25) >= 0.4);
+}
+
+TEST_CASE("Candidate domains reject competing secant attraction basins",
+          "[RootFinding][AttractionBasin][CandidateDomain]") {
+  const Polynomial<4, Real> threeSimpleRoots{-0.09375, 0.6875, -1.5, 1};
+  const std::vector<Real> simpleRoots{0.25, 0.5, 0.75};
+  const auto localizedSimple =
+      scanSecantBasins(threeSimpleRoots, simpleRoots, 0.35, 0.65, 0.35, 0.65);
+  INFO("localized simple basins=" << localizedSimple.convergedByRoot[0] << ","
+                                  << localizedSimple.convergedByRoot[1] << ","
+                                  << localizedSimple.convergedByRoot[2]
+                                  << ", outside="
+                                  << localizedSimple.outsideDomain);
+  REQUIRE(localizedSimple.total() == 380);
+  REQUIRE((localizedSimple.convergedByRoot == std::vector<int>{0, 364, 0}));
+  REQUIRE(localizedSimple.outsideDomain == 16);
+  REQUIRE(localizedSimple.residualOnlySuccesses == 0);
+  REQUIRE(localizedSimple.denominatorFailures == 0);
+  REQUIRE(localizedSimple.maxIterations == 0);
+  REQUIRE(localizedSimple.otherFailures == 0);
+
+  const Polynomial<4, Real> doubleAndSimpleRoot{-0.046875, 0.4375, -1.25, 1};
+  const std::vector<Real> mixedRoots{0.25, 0.75};
+  const auto localizedDouble =
+      scanSecantBasins(doubleAndSimpleRoot, mixedRoots, 0.05, 0.45, 0.05, 0.45);
+  INFO("localized double basins=" << localizedDouble.convergedByRoot[0] << ","
+                                  << localizedDouble.convergedByRoot[1]
+                                  << ", outside="
+                                  << localizedDouble.outsideDomain);
+  REQUIRE(localizedDouble.total() == 380);
+  REQUIRE((localizedDouble.convergedByRoot == std::vector<int>{279, 0}));
+  REQUIRE(localizedDouble.outsideDomain == 101);
+  REQUIRE(localizedDouble.residualOnlySuccesses == 0);
+  REQUIRE(localizedDouble.denominatorFailures == 0);
+  REQUIRE(localizedDouble.maxIterations == 0);
+  REQUIRE(localizedDouble.otherFailures == 0);
+
+  // Domain localization prevents silent convergence to the root at 0.75,
+  // but raw secant is still allowed to report a structured domain failure.
+  ScalarRootOptions localOptions;
+  localOptions.residualTolerance = 1e-14;
+  localOptions.maxIterations = 200;
+  localOptions.enforceDomain = true;
+  localOptions.lowerBound = 0.05;
+  localOptions.upperBound = 0.45;
+  const auto rejected =
+      secantRootResult(doubleAndSimpleRoot, 0.06, 0.38, localOptions);
+  REQUIRE_FALSE(rejected.converged());
+  REQUIRE(rejected.status == ScalarRootStatus::OutsideDomain);
 }

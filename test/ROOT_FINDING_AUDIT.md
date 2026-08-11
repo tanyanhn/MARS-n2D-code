@@ -93,6 +93,25 @@ counts by refinement round are respectively `1, 3, 4, 5, 11, 13`, `1, 7, 14,
 close pairs in this scan, but finite sampling still supplies neither a universal
 separation threshold nor a completeness proof.
 
+`RootMultiplicityGeometry` also scans secant attraction basins for controlled
+cubic coordinate equations. Twenty interior sample parameters produce 380
+ordered, unequal initial pairs. For roots `0.25, 0.5, 0.75`, treating `0.5` as
+the target gives 134 target-root successes, 96 residual successes at each
+competing root, and 54 domain failures. For a double target at `0.25` plus a
+simple competitor at `0.75`, the counts are 194 target successes, 94 competing-
+root successes, and 92 domain failures. Thus scalar residual success does not
+identify the intended geometric root when the candidate interval contains
+several roots.
+
+Repeating the scans with domains that contain only the intended root removes
+all competing-root successes. The three-simple-root case then has 364 target
+successes and 16 explicit domain failures; the double/simple case has 279
+target successes and 101 domain failures. Domain localization converts the
+tested silent wrong-root outcomes into either target convergence or a
+structured failure, but it does not itself guarantee secant convergence. These
+are deterministic control polynomials, not recorded production calls; the
+`1e-6` root-assignment radius is only a test reporting tolerance.
+
 `RootSeedLocalization` also links the existing GSL dependency and calls its
 `brent` bracket solver as an external baseline. On the localized recorded
 simple root, raw secant and GSL each use four solver function evaluations, the
@@ -228,6 +247,11 @@ planning, not portable performance claims:
   Thus the tested protections repair the one observed failure but cost more on
   this simple-root corpus; these kernel timings do not rank all algorithms or
   imply end-to-end MARS performance;
+- two 380-pair controlled attraction-basin scans show 192/380 and 94/380
+  residual successes at competing roots when the full domain contains several
+  roots. Restricting the expected domain to a single candidate root removes
+  those wrong-root successes but leaves 16/380 and 101/380 structured domain
+  failures; candidate isolation and local convergence remain separate duties;
 - 12 alternating pairs: `TestCutCell` hybrid median was 2.39% slower and
   `TestInterfaceGraph` differed by 0.07%, so neither short test demonstrated an
   end-to-end speedup;
