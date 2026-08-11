@@ -1,6 +1,10 @@
+#include <gsl/gsl_errno.h>
+#include <gsl/gsl_roots.h>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "Core/Polynomial.h"
@@ -52,6 +56,86 @@ struct BracketedFunctionValueResult {
     return status == BracketedFunctionValueStatus::Converged;
   }
 };
+
+struct LibraryBrentResult {
+  bool converged = false;
+  int gslStatus = GSL_CONTINUE;
+  Real x = std::numeric_limits<Real>::quiet_NaN();
+  Real fx = std::numeric_limits<Real>::quiet_NaN();
+  Real lower = std::numeric_limits<Real>::quiet_NaN();
+  Real upper = std::numeric_limits<Real>::quiet_NaN();
+  Real minimumEvaluatedParameter = std::numeric_limits<Real>::infinity();
+  Real maximumEvaluatedParameter = -std::numeric_limits<Real>::infinity();
+  int iterations = 0;
+  int functionEvaluations = 0;
+  int residualEvaluations = 0;
+  std::string solverName;
+};
+
+template <class Function>
+struct GslFunctionContext {
+  const Function* function = nullptr;
+  LibraryBrentResult* result = nullptr;
+
+  static double evaluate(double parameter, void* rawContext) {
+    auto* context = static_cast<GslFunctionContext*>(rawContext);
+    context->result->minimumEvaluatedParameter =
+        std::min(context->result->minimumEvaluatedParameter, parameter);
+    context->result->maximumEvaluatedParameter =
+        std::max(context->result->maximumEvaluatedParameter, parameter);
+    ++context->result->functionEvaluations;
+    return (*context->function)(parameter);
+  }
+};
+
+template <class Function>
+LibraryBrentResult solveWithGslBrent(const Function& function, Real lower,
+                                     Real upper, Real residualTolerance,
+                                     int maxIterations = 100) {
+  REQUIRE(lower < upper);
+  REQUIRE(residualTolerance >= 0);
+  REQUIRE(maxIterations >= 0);
+
+  LibraryBrentResult result;
+  result.lower = lower;
+  result.upper = upper;
+  GslFunctionContext<Function> context{&function, &result};
+  gsl_function gslFunction;
+  gslFunction.function = &GslFunctionContext<Function>::evaluate;
+  gslFunction.params = &context;
+
+  gsl_root_fsolver* solver = gsl_root_fsolver_alloc(gsl_root_fsolver_brent);
+  REQUIRE(solver != nullptr);
+  result.solverName = gsl_root_fsolver_name(solver);
+  result.gslStatus = gsl_root_fsolver_set(solver, &gslFunction, lower, upper);
+  if (result.gslStatus != GSL_SUCCESS) {
+    gsl_root_fsolver_free(solver);
+    return result;
+  }
+
+  for (int iteration = 1; iteration <= maxIterations; ++iteration) {
+    result.gslStatus = gsl_root_fsolver_iterate(solver);
+    if (result.gslStatus != GSL_SUCCESS) break;
+    result.iterations = iteration;
+    result.x = gsl_root_fsolver_root(solver);
+    result.lower = gsl_root_fsolver_x_lower(solver);
+    result.upper = gsl_root_fsolver_x_upper(solver);
+    result.fx = GslFunctionContext<Function>::evaluate(result.x, &context);
+    ++result.residualEvaluations;
+    if (!std::isfinite(result.fx)) {
+      result.gslStatus = GSL_EBADFUNC;
+      break;
+    }
+    if (std::abs(result.fx) <= residualTolerance) {
+      result.gslStatus = GSL_SUCCESS;
+      result.converged = true;
+      break;
+    }
+    result.gslStatus = GSL_CONTINUE;
+  }
+  gsl_root_fsolver_free(solver);
+  return result;
+}
 
 template <class Function>
 BracketedFunctionValueResult safeguardedBracketedSecant(
@@ -506,4 +590,119 @@ TEST_CASE("Bracket protection preserves the domain for sign-changing roots",
       safeguardedBracketedSecant(evenMultipleRoot, 0.1, 0.8, 1e-18, 200);
   REQUIRE(invalidEvenBracket.status ==
           BracketedFunctionValueStatus::InvalidBracket);
+}
+
+TEST_CASE("Root-pair visibility depends on separation and sampling depth",
+          "[RootFinding][SeedLocalization][ResolutionSweep]") {
+  constexpr Real leftRoot = 0.5001;
+  const std::vector<Real> separations{1e-5, 3e-5, 1e-4, 3e-4, 1e-3,
+                                      3e-3, 1e-2, 3e-2, 1e-1};
+  const std::vector<int> expectedResolvedCounts{0, 1, 3, 4, 5, 8, 8};
+
+  for (int refinementRounds = 0; refinementRounds <= 6; ++refinementRounds) {
+    int resolvedCounts = 0;
+    std::string classifications;
+    for (const Real separation : separations) {
+      const Real rightRoot = leftRoot + separation;
+      const auto rootPair = [=](Real parameter) {
+        return (parameter - leftRoot) * (parameter - rightRoot);
+      };
+      const auto seed =
+          selectFunctionValueSeed(rootPair, 0, 1, 8, refinementRounds);
+      REQUIRE((seed.kind == FunctionValueSeedKind::Ambiguous ||
+               seed.kind == FunctionValueSeedKind::SameSideDescent));
+      const bool resolved = seed.kind == FunctionValueSeedKind::Ambiguous;
+      resolvedCounts += resolved;
+      classifications += resolved ? 'A' : 'D';
+    }
+    INFO("refinement rounds=" << refinementRounds
+                              << ", classifications=" << classifications);
+    REQUIRE(resolvedCounts == expectedResolvedCounts[refinementRounds]);
+  }
+}
+
+TEST_CASE("GSL Brent supplies a standard sign-changing bracket baseline",
+          "[RootFinding][SeedLocalization][GslBrent]") {
+  const Polynomial<4, Real> recordedOvershoot{
+      -1.44800046752990851928e-06, 0.0155187050594431663608,
+      -14.0574862296960070296, 276.565767559580990564};
+  constexpr Real lowerBound = 0;
+  constexpr Real upperBound = 0.000561269596850459120616;
+  constexpr Real referenceRoot = 0.000102873946068592325145;
+  const auto seed =
+      selectFunctionValueSeed(recordedOvershoot, lowerBound, upperBound, 8, 3);
+  REQUIRE(seed.kind == FunctionValueSeedKind::UniqueSignChange);
+
+  ScalarRootOptions options;
+  options.residualTolerance = 2e-16;
+  options.maxIterations = 200;
+  options.enforceDomain = true;
+  options.lowerBound = lowerBound;
+  options.upperBound = upperBound;
+  const auto rawSecant =
+      secantRootResult(recordedOvershoot, seed.x0, seed.x1, options);
+  const auto protectedSecant = safeguardedBracketedSecant(
+      recordedOvershoot, seed.x0, seed.x1, options.residualTolerance, 200);
+  const auto gslBrent = solveWithGslBrent(recordedOvershoot, seed.x0, seed.x1,
+                                          options.residualTolerance, 200);
+  const auto derivative = recordedOvershoot.der();
+  const auto newton = backtrackingNewtonResult(
+      recordedOvershoot, derivative, (seed.x0 + seed.x1) / 2, options);
+
+  INFO("solver=" << gslBrent.solverName << ", raw secant f-evals="
+                 << rawSecant.functionEvaluations << ", protected f-evals="
+                 << protectedSecant.functionEvaluations
+                 << ", GSL wrapper f-evals=" << gslBrent.functionEvaluations
+                 << ", Newton f/df-evals=" << newton.functionEvaluations << "/"
+                 << newton.derivativeEvaluations);
+  REQUIRE(rawSecant.converged());
+  REQUIRE(protectedSecant.converged());
+  REQUIRE(gslBrent.converged);
+  REQUIRE(newton.converged());
+  REQUIRE(std::abs(rawSecant.x - referenceRoot) <= 1e-14);
+  REQUIRE(std::abs(protectedSecant.x - referenceRoot) <= 1e-14);
+  REQUIRE(std::abs(gslBrent.x - referenceRoot) <= 1e-14);
+  REQUIRE(std::abs(newton.x - referenceRoot) <= 1e-14);
+  REQUIRE(gslBrent.minimumEvaluatedParameter >= seed.x0);
+  REQUIRE(gslBrent.maximumEvaluatedParameter <= seed.x1);
+
+  constexpr Real oddRoot = 0.373123;
+  const auto oddMultipleRoot = shiftedMonomial(oddRoot, 3);
+  ScalarRootOptions oddOptions;
+  oddOptions.residualTolerance = 1e-18;
+  oddOptions.maxIterations = 200;
+  oddOptions.enforceDomain = true;
+  oddOptions.lowerBound = 0.1;
+  oddOptions.upperBound = 0.8;
+  const auto oddRawSecant = secantResult(oddMultipleRoot, 0.1, 0.8, oddOptions);
+  const auto oddProtected =
+      safeguardedBracketedSecant(oddMultipleRoot, 0.1, 0.8, 1e-18, 200);
+  const auto oddBrent =
+      solveWithGslBrent(oddMultipleRoot, 0.1, 0.8, 1e-18, 200);
+  const auto oddDerivative = [=](Real parameter) {
+    const Real error = parameter - oddRoot;
+    return 3 * error * error;
+  };
+  const auto oddNewton = backtrackingNewtonResult(
+      oddMultipleRoot, oddDerivative, 0.45, oddOptions);
+  INFO("odd-root raw/protected/GSL iterations="
+       << oddRawSecant.iterations << "/" << oddProtected.iterations << "/"
+       << oddBrent.iterations
+       << ", f-evals=" << oddRawSecant.functionEvaluations << "/"
+       << oddProtected.functionEvaluations << "/"
+       << oddBrent.functionEvaluations - oddBrent.residualEvaluations << " (+"
+       << oddBrent.residualEvaluations
+       << " wrapper residual checks), Newton f/df-evals="
+       << oddNewton.functionEvaluations << "/"
+       << oddNewton.derivativeEvaluations);
+  REQUIRE(oddRawSecant.converged());
+  REQUIRE(oddProtected.converged());
+  REQUIRE(oddBrent.converged);
+  REQUIRE(oddNewton.converged());
+  REQUIRE(oddBrent.minimumEvaluatedParameter >= 0.1);
+  REQUIRE(oddBrent.maximumEvaluatedParameter <= 0.8);
+
+  const auto evenMultipleRoot = shiftedMonomial(oddRoot, 2);
+  REQUIRE(std::signbit(evenMultipleRoot(0.1)) ==
+          std::signbit(evenMultipleRoot(0.8)));
 }

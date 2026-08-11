@@ -33,6 +33,8 @@ foreach(test ${LIST_TEST})
   message("-- Target compiler flags are: ${COMPLIE_FLAGS}")
 endforeach(test)
 
+target_link_libraries(RootSeedLocalization GSL::gsl GSL::gslcblas)
+
 # set(LIST_TEST TestCurveFactory TestBA TestIT TestFL TestIT)
 set(LIST_TEST)
 foreach(test ${LIST_TEST})

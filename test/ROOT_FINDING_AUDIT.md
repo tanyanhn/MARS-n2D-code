@@ -78,6 +78,25 @@ signs, so the prototype does not replace same-side multiple-root analysis or
 candidate geometry. It is a test scaffold rather than Brent's method and is not
 called by production code.
 
+A deterministic resolution sweep holds the left root at `0.5001`, varies nine
+root separations from `1e-5` through `1e-1`, and varies zero through six
+refinement rounds. The numbers of pairs classified as ambiguous rather than as
+one descent candidate are `0, 1, 3, 4, 5, 8, 8`; the `1e-5` pair remains hidden
+at round six. This table characterizes one alignment of roots and samples, not
+a universal separation threshold.
+
+`RootSeedLocalization` also links the existing GSL dependency and calls its
+`brent` bracket solver as an external baseline. On the localized recorded
+simple root, raw secant and GSL each use four solver function evaluations, the
+guarded prototype uses sixteen, and Newton uses three function plus two
+derivative evaluations. On one triple-root bracket, raw secant uses 46 function
+evaluations, the guarded prototype 22, GSL 56 solver callback evaluations, and
+Newton 29 function plus 28 derivative evaluations. The GSL test wrapper makes
+one additional residual evaluation per iteration; those checks are recorded
+separately. These two controlled cases are not a timing benchmark or a general
+method ranking. GSL Brent, like any sign-change bracket solver, does not cover
+the tested even root with same-sign endpoints.
+
 Run the short geometry tests in both production modes with CSV auditing off:
 
 ```sh
