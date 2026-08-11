@@ -38,9 +38,18 @@ ctest --test-dir build --output-on-failure \
 `testPolynomial` includes synthetic success/failure cases and a polynomial
 captured from a real grid-line call where endpoint secant leaves the local
 parameter interval. It also verifies call-site gating, fallback, and the
-audit-always-legacy rule. `RootFindingAuditCorpus` exercises vertical,
-horizontal, and general-line branches in `xorArea`, then directly compares
-legacy and hybrid CutCell topology and coefficients.
+audit-always-legacy rule. Explicit degeneracy cases cover double and triple
+roots, an endpoint root, a zero polynomial, a nonzero constant, and a multiple
+root that exhausts a deliberately small iteration budget. The zero-polynomial
+case documents residual semantics only: returning a zero-residual parameter
+does not certify an isolated geometric intersection.
+
+`RootFindingAuditCorpus` exercises vertical, horizontal, and general-line
+branches in `xorArea`, then directly compares legacy and hybrid CutCell topology
+and coefficients. Its geometry cases distinguish grid-aligned extrema, which
+`makeMonotonic` and the caller handle as segment endpoints, from extrema lying
+`4e-12` to either side of a grid line, which exercise near-tangent crossing and
+non-crossing decisions.
 
 Run the short geometry tests in both production modes with CSV auditing off:
 
@@ -86,7 +95,17 @@ python3 test/analyze_root_audit.py \
 The default ratio is the local synthetic Horner microbenchmark result, not a
 portable constant. The analyzer reports evaluation-count estimates and root
 differences; these do not replace geometry-level equivalence checks or repeated
-end-to-end timing with auditing disabled.
+end-to-end timing with auditing disabled. It also reports two screening
+diagnostics:
+
+- derivative cancellation ratio
+  `|f'(x)| / sum_i |i a_i x^(i-1)|`;
+- returned-root distance to the nearest expected-domain endpoint, normalized by
+  domain width.
+
+These are candidate filters, not proofs of multiplicity or geometric
+degeneracy. Exact follow-up requires derivative-order checks and the original
+geometry.
 
 ## Replay the real root workload
 
@@ -125,6 +144,17 @@ planning, not portable performance claims:
   CutCell dumps had identical topology and value counts. Their maximum absolute
   numeric differences were `1.342e-10` and `7.716e-11`, with RMS differences
   `1.709e-13` and `1.548e-13`, respectively.
+- in the 115,877-call dynamic Pig15 corpus, the minimum derivative cancellation
+  ratio was `0.412` overall (`0.756` for point location); no call was at or below
+  `1e-6`, and no returned root was within `1e-8` normalized distance of an
+  expected-domain endpoint. Thus this performance corpus contains no numerical
+  evidence of a multiple-root call and cannot validate the dissertation's
+  multiple-root theory by itself.
+- across all 120,192 recorded calls, no derivative ratio was at or below
+  `1e-6`; 60 returned roots were within `1e-8` normalized endpoint distance,
+  including all 36 curve-comparison calls, 17 point-location calls, six
+  grid-line calls, and one horizontal xor-area call. These are endpoint/caller
+  candidates, not evidence of multiple roots.
 
 The apparent conflict is an Amdahl-law result: although the isolated root
 kernel is materially faster, saving roughly 32 ns on about 116 thousand calls

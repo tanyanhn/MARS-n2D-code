@@ -59,6 +59,56 @@ def quantile(values, probability):
             ordered[upper] * (position - lower))
 
 
+def parse_coefficients(row):
+    return [float(value) for value in row["coefficients"].split(";")]
+
+
+def derivative_cancellation_ratio(coefficients, x):
+    terms = [degree * coefficient * x ** (degree - 1)
+             for degree, coefficient in enumerate(coefficients)
+             if degree > 0]
+    scale = sum(abs(term) for term in terms)
+    if scale == 0:
+        return 0.0
+    return abs(sum(terms)) / scale
+
+
+def normalized_endpoint_distance(row):
+    lower = float(row["lower_bound"])
+    upper = float(row["upper_bound"])
+    root = float(row["legacy_x"])
+    width = upper - lower
+    if not math.isfinite(width) or width <= 0:
+        return math.nan
+    return min(abs(root - lower), abs(upper - root)) / width
+
+
+def print_degeneracy_diagnostics(groups):
+    print()
+    print("Derivative cancellation and endpoint diagnostics do not prove root "
+          "multiplicity; they identify candidates for exact follow-up tests.")
+    print()
+    print("| group | returned | min derivative ratio | p01 | "
+          "ratio <= 1e-6 | endpoint distance <= 1e-8 |")
+    print("|---|---:|---:|---:|---:|---:|")
+    for group_name, group_rows in groups:
+        returned = [row for row in group_rows
+                    if row["legacy_status"] == "returned" and
+                    math.isfinite(float(row["legacy_x"]))]
+        ratios = [derivative_cancellation_ratio(parse_coefficients(row),
+                                                 float(row["legacy_x"]))
+                  for row in returned]
+        endpoint_distances = [normalized_endpoint_distance(row)
+                              for row in returned]
+        endpoint_distances = [value for value in endpoint_distances
+                              if math.isfinite(value)]
+        print(f"| {group_name} | {len(returned)} | "
+              f"{min(ratios, default=math.nan):.6g} | "
+              f"{quantile(ratios, 0.01):.6g} | "
+              f"{sum(value <= 1e-6 for value in ratios)} | "
+              f"{sum(value <= 1e-8 for value in endpoint_distances)} |")
+
+
 def print_summary(rows, derivative_cost_ratio):
     groups = [("all", rows)]
     groups.extend(
@@ -104,6 +154,8 @@ def print_summary(rows, derivative_cost_ratio):
         print(f"| {algorithm} | {len(differences)} | "
               f"{quantile(differences, 0.99):.12g} | "
               f"{max(differences, default=math.nan):.12g} |")
+
+    print_degeneracy_diagnostics(groups)
 
 
 def main():

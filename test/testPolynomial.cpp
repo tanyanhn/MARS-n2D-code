@@ -82,6 +82,15 @@ TEST_CASE("Structured scalar root finding", "[Poly][RootFinding]") {
     REQUIRE(std::abs(result.fx) <= options.residualTolerance);
   }
 
+  SECTION("backtracking Newton converges linearly to a triple root") {
+    Polynomial<4, Real> polynomial{-1, 3, -3, 1};
+    const auto result = rootResult(polynomial, 2, options);
+    REQUIRE(result.converged());
+    REQUIRE(std::abs(result.x - 1) < 1e-4);
+    REQUIRE(std::abs(result.fx) <= options.residualTolerance);
+    REQUIRE(result.iterations > 10);
+  }
+
   SECTION("backtracking Newton reports a zero derivative") {
     Polynomial<3, Real> polynomial{1, 0, 1};
     const auto result = rootResult(polynomial, 0, options);
@@ -133,6 +142,54 @@ TEST_CASE("Structured scalar root finding", "[Poly][RootFinding]") {
     REQUIRE(std::abs(result.x - 1) < 2e-6);
     REQUIRE(std::abs(result.fx) <= options.residualTolerance);
     REQUIRE(result.iterations > 1);
+  }
+
+  SECTION("secant converges slowly to a triple root") {
+    Polynomial<4, Real> polynomial{-1, 3, -3, 1};
+    const auto result = secantRootResult(polynomial, 2, 1.5, options);
+    REQUIRE(result.converged());
+    REQUIRE(std::abs(result.fx) <= options.residualTolerance);
+    REQUIRE(std::abs(result.x - 1) < 1e-4);
+    REQUIRE(std::abs(result.x - 1) > 1e-6);
+    REQUIRE(result.iterations > 25);
+  }
+
+  SECTION("secant accepts an endpoint root without iteration") {
+    Polynomial<3, Real> polynomial{0, -2, 1};
+    const auto result = secantRootResult(polynomial, 0, 3, options);
+    REQUIRE(result.converged());
+    REQUIRE(result.x == 0);
+    REQUIRE(result.fx == 0);
+    REQUIRE(result.iterations == 0);
+    REQUIRE(result.functionEvaluations == 2);
+  }
+
+  SECTION(
+      "a zero polynomial satisfies residual but does not certify isolation") {
+    Polynomial<2, Real> polynomial{0, 0};
+    const auto result = secantRootResult(polynomial, -1, 1, options);
+    REQUIRE(result.converged());
+    REQUIRE(result.x == 1);
+    REQUIRE(result.fx == 0);
+    REQUIRE(result.iterations == 0);
+  }
+
+  SECTION("a nonzero constant reports an undefined secant slope") {
+    Polynomial<1, Real> polynomial{1};
+    const auto result = secantRootResult(polynomial, -1, 1, options);
+    REQUIRE_FALSE(result.converged());
+    REQUIRE(result.status == ScalarRootStatus::SecantDenominatorTooSmall);
+    REQUIRE(result.iterations == 0);
+  }
+
+  SECTION("a small budget exposes slow multiple-root convergence") {
+    Polynomial<4, Real> polynomial{-1, 3, -3, 1};
+    options.residualTolerance = 1e-30;
+    options.maxIterations = 2;
+    const auto result = secantRootResult(polynomial, 2, 1.5, options);
+    REQUIRE_FALSE(result.converged());
+    REQUIRE(result.status == ScalarRootStatus::MaxIterations);
+    REQUIRE(result.iterations == options.maxIterations);
   }
 
   SECTION("secant reports equal function values") {

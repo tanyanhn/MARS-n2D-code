@@ -58,6 +58,22 @@ void requireCutCellClose(
     }
   }
 }
+
+template <int Order>
+void requireEllipseCutCellStrategiesAgree(const Point& center,
+                                          const Point& radius, Real hL,
+                                          const Box<2>& box,
+                                          const Interval<2>& range, Real tol) {
+  const auto ellipse = Generator::createEllipse<Order>(center, radius, hL);
+  setScalarRootStrategy(ScalarRootStrategy::LegacyNewton);
+  auto [legacyCells, legacyBoundary, legacyTags] =
+      ellipse.cutCell(box, range, false);
+  setScalarRootStrategy(ScalarRootStrategy::EndpointSecantNewtonFallback);
+  auto [hybridCells, hybridBoundary, hybridTags] =
+      ellipse.cutCell(box, range, false);
+  requireCutCellClose(legacyCells, legacyBoundary, legacyTags, hybridCells,
+                      hybridBoundary, hybridTags, tol);
+}
 }  // namespace
 
 TEST_CASE("Xor-area spline intersection audit corpus",
@@ -78,18 +94,28 @@ TEST_CASE("Legacy and hybrid cut-cell geometry agree",
           "[RootFindingAudit][StrategyAB]") {
   constexpr int Order = 4;
   ScalarRootStrategyGuard strategyGuard;
-  const auto ellipse =
-      Generator::createEllipse<Order>(Point{0.5, 0.5}, 0.25, 0.01);
+  const Point center{0.5, 0.5};
   const Box<2> box(0, 63);
   const Interval<2> range{0, 1};
+  const Real gridWidth = 1.0 / 64;
 
-  setScalarRootStrategy(ScalarRootStrategy::LegacyNewton);
-  auto [legacyCells, legacyBoundary, legacyTags] =
-      ellipse.cutCell(box, range, false);
-  setScalarRootStrategy(ScalarRootStrategy::EndpointSecantNewtonFallback);
-  auto [hybridCells, hybridBoundary, hybridTags] =
-      ellipse.cutCell(box, range, false);
+  SECTION("grid-aligned extrema exercise endpoint tangency handling") {
+    const Point radius{0.25, 0.25};
+    for (int dimension = 0; dimension < 2; ++dimension) {
+      const Real lowerIndex =
+          (center[dimension] - radius[dimension]) / gridWidth;
+      const Real upperIndex =
+          (center[dimension] + radius[dimension]) / gridWidth;
+      REQUIRE(lowerIndex == std::round(lowerIndex));
+      REQUIRE(upperIndex == std::round(upperIndex));
+    }
+    requireEllipseCutCellStrategiesAgree<Order>(center, radius, 0.01, box,
+                                                range, 2e-11);
+  }
 
-  requireCutCellClose(legacyCells, legacyBoundary, legacyTags, hybridCells,
-                      hybridBoundary, hybridTags, 2e-11);
+  SECTION("near-tangent grid lines agree on crossing and non-crossing sides") {
+    const Point radius{0.25 - 4e-12, 0.25 + 4e-12};
+    requireEllipseCutCellStrategiesAgree<Order>(center, radius, 0.01, box,
+                                                range, 2e-10);
+  }
 }
