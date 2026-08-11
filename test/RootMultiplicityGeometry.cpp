@@ -245,3 +245,74 @@ TEST_CASE("Nearest-point branch switching requires a local branch interval",
   REQUIRE(rightRoot.converged());
   REQUIRE(std::abs(rightRoot.x - branchOffset) <= 2e-7);
 }
+
+TEST_CASE("Endpoint multiple roots remain inside the local parameter domain",
+          "[RootFinding][MultiplicityGeometry][Endpoint]") {
+  const Polynomial<4, Real> endpointDouble{0, 0, 1, 0};
+  const Polynomial<4, Real> endpointTriple{0, 0, 0, 1};
+  requireCoefficientProvenMultiplicity(endpointDouble, 0, 2);
+  requireCoefficientProvenMultiplicity(endpointTriple, 0, 3);
+
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-12;
+  options.maxIterations = 200;
+  options.enforceDomain = true;
+  options.lowerBound = 0;
+  options.upperBound = 1;
+
+  const auto doubleRoot = secantRootResult(endpointDouble, 1, 0.8, options);
+  const auto tripleRoot = secantRootResult(endpointTriple, 1, 0.8, options);
+  REQUIRE(doubleRoot.converged());
+  REQUIRE(tripleRoot.converged());
+  REQUIRE(doubleRoot.x >= options.lowerBound);
+  REQUIRE(tripleRoot.x >= options.lowerBound);
+  REQUIRE(std::abs(doubleRoot.x) <= 2e-6);
+  REQUIRE(std::abs(tripleRoot.x) <= 2e-4);
+}
+
+TEST_CASE("Absolute residual stopping depends on scalar function scale",
+          "[RootFinding][MultiplicityGeometry][FinitePrecision]") {
+  constexpr Real smallScale = 1e-14;
+  const auto unscaled = simpleGap();
+  const auto scaled = unscaled * smallScale;
+
+  ScalarRootOptions absoluteOptions;
+  absoluteOptions.residualTolerance = 1e-12;
+  absoluteOptions.maxIterations = 100;
+  const auto unscaledResult =
+      secantRootResult(unscaled, 0.05, 0.95, absoluteOptions);
+  const auto scaledResult =
+      secantRootResult(scaled, 0.05, 0.95, absoluteOptions);
+
+  REQUIRE(unscaledResult.converged());
+  REQUIRE(std::abs(unscaledResult.x - contactParameter) <= 1e-14);
+  REQUIRE(scaledResult.converged());
+  REQUIRE(scaledResult.iterations == 0);
+  REQUIRE(std::abs(scaledResult.x - contactParameter) > 0.5);
+
+  ScalarRootOptions scaleAwareOptions = absoluteOptions;
+  scaleAwareOptions.residualTolerance = 1e-26;
+  const auto scaleAwareResult =
+      secantRootResult(scaled, 0.05, 0.95, scaleAwareOptions);
+  REQUIRE(scaleAwareResult.converged());
+  REQUIRE(std::abs(scaleAwareResult.x - contactParameter) <= 1e-14);
+}
+
+TEST_CASE("Coincident spline and line produce a non-isolated zero set",
+          "[RootFinding][MultiplicityGeometry][NonIsolated]") {
+  const Polynomial<4, Real> zeroGap{0, 0, 0, 0};
+  const auto first = graphCurve(zeroGap);
+  const auto coincident = graphCurve(zeroGap);
+
+  for (const Real parameter : {0.0, 0.25, 0.5, 0.75, 1.0})
+    REQUIRE(norm(first(parameter) - coincident(parameter)) == 0);
+
+  ScalarRootOptions options;
+  options.residualTolerance = 1e-14;
+  const auto arbitraryRoot = secantRootResult(zeroGap, 0, 1, options);
+  REQUIRE(arbitraryRoot.converged());
+  REQUIRE(arbitraryRoot.x == 1);
+  REQUIRE(arbitraryRoot.iterations == 0);
+  REQUIRE(zeroGap(0.25) == 0);
+  REQUIRE(zeroGap(0.75) == 0);
+}
