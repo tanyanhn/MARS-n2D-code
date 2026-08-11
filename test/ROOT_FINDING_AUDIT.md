@@ -127,6 +127,35 @@ separate, the close pairs remain unresolved, and the finite sampler still has no
 completeness guarantee. The fixed absolute run is retained as a negative control
 so that a scale-induced false certificate cannot silently return.
 
+`RootMultiplicityGeometry` now adds a separate stopping-pressure matrix for the
+factorized functions `s(x-0.373)^m`, with multiplicities `1--6` and scales `1`,
+`1e-4`, `1e-8`, `1e-12`, `1e-16`. All 30 cases meet either tested residual policy. A
+fixed absolute `1e-12` tolerance stops at the initial point in 15 cases, and only
+3 returned parameters meet the test's independent `1e-8` error threshold. Scaling
+the residual tolerance with `s` removes all initial-point stops and preserves the
+status, iteration count, and parameter-acceptance class across scales, although
+one returned parameter is not bitwise identical. Only 5 of its 30 results meet
+the independent parameter threshold; the other 25 are residual-only successes,
+all at multiplicity greater than one. Scale normalization therefore repairs one
+failure mode but does not convert a multiple-root residual into a parameter or
+geometry certificate. The `1e-8` threshold is a controlled reporting value, not
+a proposed production tolerance.
+
+A second matrix uses the same root, multiplicities `2--6`, four scales, and a
+scale-normalized `1e-30` residual request. Secant on the factorized expression
+converges in all 20 cases. With the mathematically equivalent expanded
+coefficient/Horner expression, secant converges in 11 and reports nine denominator
+failures; every failure has equal floating function values at two distinct
+parameters. Backtracking Newton converges in 16 expanded cases and reports four
+`max_backtracks` failures because no trial gives a strict residual decrease. In
+12 cases, evaluating the expanded expression at the stored construction root is
+already above the requested tolerance. These controlled counts expose an
+evaluation floor and representation dependence, not a general secant/Newton
+ranking. An additional ULP-scale case places the mathematical zero between
+adjacent representable parameters: secant repeats the current floating parameter
+then reports a zero denominator, while Newton cannot accept any decreasing trial.
+Neither structured failure is promoted to convergence.
+
 A deterministic resolution sweep holds the left root at `0.5001`, varies nine
 root separations from `1e-5` through `1e-1`, and varies zero through six
 refinement rounds. The numbers of pairs classified as ambiguous rather than as
@@ -311,6 +340,11 @@ planning, not portable performance claims:
   single-root promotions, whereas the scale-normalized control records zero of
   each. The oracle remains a controlled cubic test reference, not a production
   isolator or a completeness certificate;
+- the 19-case, 819-assertion multiplicity/geometry target adds the two stopping-
+  pressure matrices and the ULP-scale unrepresentable-root case. It separates
+  scale-normalized residual consistency from parameter accuracy, and separates
+  algebraic convergence from floating evaluation floors. These are constructed
+  functions rather than recorded production root calls;
 - 12 alternating pairs: `TestCutCell` hybrid median was 2.39% slower and
   `TestInterfaceGraph` differed by 0.07%, so neither short test demonstrated an
   end-to-end speedup;

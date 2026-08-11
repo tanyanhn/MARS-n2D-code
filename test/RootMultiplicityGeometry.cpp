@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -294,6 +295,204 @@ SecantBasinSummary scanSecantBasins(const Polynomial<4, Real>& polynomial,
   }
   return summary;
 }
+
+struct ResidualScaleSummary {
+  int configurations = 0;
+  int converged = 0;
+  int zeroIteration = 0;
+  int parameterAccepted = 0;
+  int residualOnlySuccess = 0;
+  std::array<int, 6> parameterAcceptedByMultiplicity{};
+  int scaleStatusMismatches = 0;
+  int scaleIterationMismatches = 0;
+  int bitwiseParameterMismatches = 0;
+  int parameterClassMismatches = 0;
+};
+
+ResidualScaleSummary scanResidualScaleAndMultiplicity(
+    bool scaleResidualTolerance) {
+  constexpr std::array<Real, 5> scales{1, 1e-4, 1e-8, 1e-12, 1e-16};
+  constexpr Real root = 0.373;
+  constexpr Real outer = root + 0.2;
+  constexpr Real inner = root + 0.1;
+  constexpr Real baseResidualTolerance = 1e-12;
+  constexpr Real parameterTolerance = 1e-8;
+
+  ResidualScaleSummary summary;
+  for (int multiplicity = 1; multiplicity <= 6; ++multiplicity) {
+    ScalarRootStatus referenceStatus = ScalarRootStatus::MaxIterations;
+    int referenceIterations = -1;
+    Real referenceParameter = std::numeric_limits<Real>::quiet_NaN();
+    bool referenceParameterAccepted = false;
+    for (std::size_t scaleIndex = 0; scaleIndex < scales.size(); ++scaleIndex) {
+      const Real scale = scales[scaleIndex];
+      const auto equation = [=](Real parameter) {
+        return scale * std::pow(parameter - root, multiplicity);
+      };
+      ScalarRootOptions options;
+      options.residualTolerance = scaleResidualTolerance
+                                      ? scale * baseResidualTolerance
+                                      : baseResidualTolerance;
+      options.maxIterations = 500;
+      options.enforceDomain = true;
+      options.lowerBound = 0;
+      options.upperBound = 1;
+      const auto result = secantResult(equation, outer, inner, options);
+
+      ++summary.configurations;
+      summary.converged += result.converged();
+      summary.zeroIteration += result.converged() && result.iterations == 0;
+      if (result.converged()) {
+        if (std::abs(result.x - root) <= parameterTolerance) {
+          ++summary.parameterAccepted;
+          ++summary.parameterAcceptedByMultiplicity[multiplicity - 1];
+        } else {
+          ++summary.residualOnlySuccess;
+        }
+      }
+
+      if (scaleIndex == 0) {
+        referenceStatus = result.status;
+        referenceIterations = result.iterations;
+        referenceParameter = result.x;
+        referenceParameterAccepted =
+            result.converged() &&
+            std::abs(result.x - root) <= parameterTolerance;
+      } else {
+        summary.scaleStatusMismatches += result.status != referenceStatus;
+        summary.scaleIterationMismatches +=
+            result.iterations != referenceIterations;
+        summary.bitwiseParameterMismatches += result.x != referenceParameter;
+        summary.parameterClassMismatches +=
+            (result.converged() &&
+             std::abs(result.x - root) <= parameterTolerance) !=
+            referenceParameterAccepted;
+      }
+    }
+  }
+  return summary;
+}
+
+struct ExpandedShiftedPower {
+  std::array<Real, 7> coefficients{};
+  int degree = 0;
+  Real scale = 1;
+
+  [[nodiscard]] Real operator()(Real parameter) const {
+    Real value = coefficients[degree];
+    for (int index = degree - 1; index >= 0; --index)
+      value = value * parameter + coefficients[index];
+    return scale * value;
+  }
+
+  [[nodiscard]] Real derivative(Real parameter) const {
+    if (degree == 0) return 0;
+    Real value = degree * coefficients[degree];
+    for (int index = degree - 1; index >= 1; --index)
+      value = value * parameter + index * coefficients[index];
+    return scale * value;
+  }
+};
+
+ExpandedShiftedPower expandedShiftedPower(Real root, int multiplicity,
+                                          Real scale) {
+  REQUIRE(multiplicity >= 1);
+  REQUIRE(multiplicity <= 6);
+  ExpandedShiftedPower result;
+  result.coefficients[0] = 1;
+  result.scale = scale;
+  for (int factor = 0; factor < multiplicity; ++factor) {
+    std::array<Real, 7> product{};
+    for (int degree = 0; degree <= result.degree; ++degree) {
+      product[degree] -= root * result.coefficients[degree];
+      product[degree + 1] += result.coefficients[degree];
+    }
+    result.coefficients = product;
+    ++result.degree;
+  }
+  return result;
+}
+
+struct StrictPrecisionSummary {
+  int configurations = 0;
+  int factorizedSecantConverged = 0;
+  int expandedSecantConverged = 0;
+  int expandedSecantDenominatorFailures = 0;
+  int expandedSecantEqualValueDistinctParameters = 0;
+  int expandedNewtonConverged = 0;
+  int expandedNewtonBacktrackFailures = 0;
+  int expandedNewtonDerivativeFailures = 0;
+  int expandedNewtonUnrepresentableFullSteps = 0;
+  int expandedRootResidualAboveTolerance = 0;
+};
+
+StrictPrecisionSummary scanStrictFinitePrecision() {
+  constexpr std::array<Real, 4> scales{1, 1e-4, 1e-8, 1e-12};
+  constexpr Real root = 0.373;
+  constexpr Real outer = root + 0.2;
+  constexpr Real inner = root + 0.1;
+  constexpr Real normalizedResidualTolerance = 1e-30;
+  StrictPrecisionSummary summary;
+
+  for (int multiplicity = 2; multiplicity <= 6; ++multiplicity) {
+    for (const Real scale : scales) {
+      const auto factorized = [=](Real parameter) {
+        return scale * std::pow(parameter - root, multiplicity);
+      };
+      const auto expanded = expandedShiftedPower(root, multiplicity, scale);
+      ScalarRootOptions options;
+      options.residualTolerance = scale * normalizedResidualTolerance;
+      options.maxIterations = 500;
+      options.maxBacktracks = 200;
+      options.enforceDomain = true;
+      options.lowerBound = 0;
+      options.upperBound = 1;
+      options.recordTrace = true;
+
+      const auto factorizedSecant =
+          secantResult(factorized, outer, inner, options);
+      const auto expandedSecant =
+          secantResult([&](Real parameter) { return expanded(parameter); },
+                       outer, inner, options);
+      const auto expandedNewton = backtrackingNewtonResult(
+          [&](Real parameter) { return expanded(parameter); },
+          [&](Real parameter) { return expanded.derivative(parameter); }, inner,
+          options);
+
+      ++summary.configurations;
+      summary.expandedRootResidualAboveTolerance +=
+          std::abs(expanded(root)) > options.residualTolerance;
+      summary.factorizedSecantConverged += factorizedSecant.converged();
+      summary.expandedSecantConverged += expandedSecant.converged();
+      summary.expandedSecantDenominatorFailures +=
+          expandedSecant.status == ScalarRootStatus::SecantDenominatorTooSmall;
+      if (expandedSecant.status ==
+          ScalarRootStatus::SecantDenominatorTooSmall) {
+        Real previousParameter = outer;
+        if (expandedSecant.trace.size() >= 2)
+          previousParameter =
+              expandedSecant.trace[expandedSecant.trace.size() - 2].x;
+        else if (expandedSecant.trace.size() == 1)
+          previousParameter = inner;
+        summary.expandedSecantEqualValueDistinctParameters +=
+            previousParameter != expandedSecant.x &&
+            expanded(previousParameter) == expanded(expandedSecant.x);
+      }
+      summary.expandedNewtonConverged += expandedNewton.converged();
+      summary.expandedNewtonBacktrackFailures +=
+          expandedNewton.status == ScalarRootStatus::MaxBacktracks;
+      summary.expandedNewtonDerivativeFailures +=
+          expandedNewton.status == ScalarRootStatus::DerivativeTooSmall;
+      if (expandedNewton.status == ScalarRootStatus::MaxBacktracks) {
+        const Real derivative = expanded.derivative(expandedNewton.x);
+        const Real step = expandedNewton.fx / derivative;
+        summary.expandedNewtonUnrepresentableFullSteps +=
+            std::isfinite(step) && expandedNewton.x - step == expandedNewton.x;
+      }
+    }
+  }
+  return summary;
+}
 }  // namespace
 
 TEST_CASE("Spline-line contacts have coefficient-proven multiplicity",
@@ -532,6 +731,144 @@ TEST_CASE("Absolute residual stopping depends on scalar function scale",
       secantRootResult(scaled, 0.05, 0.95, scaleAwareOptions);
   REQUIRE(scaleAwareResult.converged());
   REQUIRE(std::abs(scaleAwareResult.x - contactParameter) <= 1e-14);
+}
+
+TEST_CASE(
+    "Residual scaling does not certify parameter accuracy at high "
+    "multiplicity",
+    "[RootFinding][MultiplicityGeometry][FinitePrecision]"
+    "[StoppingPressure]") {
+  const auto absolute = scanResidualScaleAndMultiplicity(false);
+  const auto normalized = scanResidualScaleAndMultiplicity(true);
+  INFO("absolute: configurations="
+       << absolute.configurations << ", converged=" << absolute.converged
+       << ", zero-iteration=" << absolute.zeroIteration
+       << ", parameter-accepted=" << absolute.parameterAccepted
+       << ", residual-only=" << absolute.residualOnlySuccess
+       << ", status-mismatches=" << absolute.scaleStatusMismatches
+       << ", iteration-mismatches=" << absolute.scaleIterationMismatches
+       << ", bitwise-parameter-mismatches="
+       << absolute.bitwiseParameterMismatches
+       << ", parameter-class-mismatches=" << absolute.parameterClassMismatches);
+  INFO("normalized: configurations="
+       << normalized.configurations << ", converged=" << normalized.converged
+       << ", zero-iteration=" << normalized.zeroIteration
+       << ", parameter-accepted=" << normalized.parameterAccepted
+       << ", residual-only=" << normalized.residualOnlySuccess
+       << ", status-mismatches=" << normalized.scaleStatusMismatches
+       << ", iteration-mismatches=" << normalized.scaleIterationMismatches
+       << ", bitwise-parameter-mismatches="
+       << normalized.bitwiseParameterMismatches
+       << ", parameter-class-mismatches="
+       << normalized.parameterClassMismatches);
+
+  REQUIRE(absolute.configurations == 30);
+  REQUIRE(normalized.configurations == 30);
+  REQUIRE(absolute.converged == 30);
+  REQUIRE(normalized.converged == 30);
+  REQUIRE(absolute.zeroIteration == 15);
+  REQUIRE(absolute.parameterAccepted == 3);
+  REQUIRE(absolute.parameterAcceptedByMultiplicity ==
+          std::array<int, 6>{3, 0, 0, 0, 0, 0});
+  REQUIRE(absolute.residualOnlySuccess == 27);
+  REQUIRE(absolute.scaleStatusMismatches == 0);
+  REQUIRE(absolute.scaleIterationMismatches == 22);
+  REQUIRE(absolute.bitwiseParameterMismatches == 22);
+  REQUIRE(absolute.parameterClassMismatches == 2);
+  REQUIRE(normalized.zeroIteration == 0);
+  REQUIRE(normalized.scaleStatusMismatches == 0);
+  REQUIRE(normalized.scaleIterationMismatches == 0);
+  REQUIRE(normalized.bitwiseParameterMismatches == 1);
+  REQUIRE(normalized.parameterClassMismatches == 0);
+  REQUIRE(normalized.parameterAccepted == 5);
+  REQUIRE(normalized.parameterAcceptedByMultiplicity ==
+          std::array<int, 6>{5, 0, 0, 0, 0, 0});
+  REQUIRE(normalized.residualOnlySuccess == 25);
+  REQUIRE(normalized.parameterAccepted + normalized.residualOnlySuccess ==
+          normalized.converged);
+}
+
+TEST_CASE("Expanded powers expose finite-precision stopping floors",
+          "[RootFinding][MultiplicityGeometry][FinitePrecision]"
+          "[StoppingPressure]") {
+  const auto summary = scanStrictFinitePrecision();
+  INFO("configurations="
+       << summary.configurations
+       << ", factorized-secant-converged=" << summary.factorizedSecantConverged
+       << ", expanded-secant-converged=" << summary.expandedSecantConverged
+       << ", expanded-secant-denominator-failures="
+       << summary.expandedSecantDenominatorFailures
+       << ", expanded-secant-equal-value-distinct-parameters="
+       << summary.expandedSecantEqualValueDistinctParameters
+       << ", expanded-newton-converged=" << summary.expandedNewtonConverged
+       << ", expanded-newton-backtrack-failures="
+       << summary.expandedNewtonBacktrackFailures
+       << ", expanded-newton-derivative-failures="
+       << summary.expandedNewtonDerivativeFailures
+       << ", expanded-newton-unrepresentable-full-steps="
+       << summary.expandedNewtonUnrepresentableFullSteps
+       << ", expanded-root-residual-above-tolerance="
+       << summary.expandedRootResidualAboveTolerance);
+
+  REQUIRE(summary.configurations == 20);
+  REQUIRE(summary.factorizedSecantConverged == 20);
+  REQUIRE(summary.expandedSecantConverged == 11);
+  REQUIRE(summary.expandedSecantDenominatorFailures == 9);
+  REQUIRE(summary.expandedSecantEqualValueDistinctParameters == 9);
+  REQUIRE(summary.expandedNewtonConverged == 16);
+  REQUIRE(summary.expandedNewtonBacktrackFailures == 4);
+  REQUIRE(summary.expandedNewtonDerivativeFailures == 0);
+  REQUIRE(summary.expandedNewtonUnrepresentableFullSteps == 0);
+  REQUIRE(summary.expandedRootResidualAboveTolerance == 12);
+  REQUIRE(summary.expandedSecantConverged +
+              summary.expandedSecantDenominatorFailures ==
+          summary.configurations);
+  REQUIRE(summary.expandedNewtonConverged +
+              summary.expandedNewtonBacktrackFailures +
+              summary.expandedNewtonDerivativeFailures ==
+          summary.configurations);
+}
+
+TEST_CASE("An unrepresentable root exposes rounded-step stagnation",
+          "[RootFinding][MultiplicityGeometry][FinitePrecision]"
+          "[StoppingPressure][ULP]") {
+  constexpr Real representableParameter = 0.5;
+  const Real predecessor = std::nextafter(representableParameter, Real{0});
+  const Real downwardUlp = representableParameter - predecessor;
+  const Real rootOffset = downwardUlp / 4;
+  const auto equation = [=](Real parameter) {
+    return parameter - representableParameter + rootOffset;
+  };
+  const auto derivative = [](Real) { return Real{1}; };
+  REQUIRE(rootOffset > 0);
+  REQUIRE(representableParameter - rootOffset == representableParameter);
+
+  ScalarRootOptions options;
+  options.residualTolerance = rootOffset / 2;
+  options.maxIterations = 10;
+  options.maxBacktracks = 10;
+  options.enforceDomain = true;
+  options.lowerBound = 0;
+  options.upperBound = 1;
+  options.recordTrace = true;
+
+  const auto secant =
+      secantResult(equation, predecessor, representableParameter, options);
+  REQUIRE_FALSE(secant.converged());
+  REQUIRE(secant.status == ScalarRootStatus::SecantDenominatorTooSmall);
+  REQUIRE(secant.iterations == 1);
+  REQUIRE(secant.trace.size() == 1);
+  REQUIRE(secant.trace.front().step == rootOffset);
+  REQUIRE(secant.trace.front().x == representableParameter);
+  REQUIRE(std::abs(secant.fx) > options.residualTolerance);
+
+  const auto newton = backtrackingNewtonResult(equation, derivative,
+                                               representableParameter, options);
+  REQUIRE_FALSE(newton.converged());
+  REQUIRE(newton.status == ScalarRootStatus::MaxBacktracks);
+  REQUIRE(newton.iterations == 0);
+  REQUIRE(newton.trace.empty());
+  REQUIRE(std::abs(newton.fx) > options.residualTolerance);
 }
 
 TEST_CASE("Coincident spline and line produce a non-isolated zero set",
