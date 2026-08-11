@@ -9,7 +9,8 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "RELEASE")
   set(COMPLIE_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_RELEASE}")
 endif()
 
-set(LIST_TEST testPolynomial TestCutCell TestInterfaceGraph TestMARSn2D)
+set(LIST_TEST testPolynomial TestCutCell TestInterfaceGraph TestMARSn2D
+              RootFindingAuditCorpus)
 foreach(test ${LIST_TEST})
   message(STATUS "test ${test}")
   add_executable(${test} ${test}.cpp)
@@ -48,6 +49,9 @@ foreach(test ${LIST_TEST})
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/test)
   message("-- Target compiler flags are: ${COMPLIE_FLAGS}")
 endforeach(test)
+
+add_executable(RootFindingBenchmark RootFindingBenchmark.cpp)
+target_link_libraries(RootFindingBenchmark ${MAIN_LIB} fmt::fmt)
 
 add_executable(
   UnitTest

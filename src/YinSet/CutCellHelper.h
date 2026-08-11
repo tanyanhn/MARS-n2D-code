@@ -90,7 +90,8 @@ OPTNONE_FUNC
         for (int r = startRow; r <= endRow; ++r) {
           localReal row = lo + r * h;
           auto intersection =
-              root(xPoly - row, knotsDist / 2, tol, newtonMaxIter);
+              auditedRoot(xPoly - row, knotsDist / 2, tol, newtonMaxIter,
+                          ScalarRootCallSite::GridLineSpline, 0, knotsDist);
           if (intersection > 0 && intersection < knotsDist) {
             intersectionsForCurve.insert(intersection + knotStart);
             // auto p = xPoly(intersection);

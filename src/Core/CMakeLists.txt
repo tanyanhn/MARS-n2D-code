@@ -7,6 +7,7 @@ set(Core_Files
     Core/Interval.h
     Core/numlib.h
     Core/numlib.cpp
+    Core/RootFinding.h
     Core/static_for.h
     Core/Polynomial.h
     Core/MultivariatePolynomial.h

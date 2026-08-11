@@ -710,13 +710,14 @@ int Curve<Dim, Order>::compare(const Curve &rhs, const rVec &p, int ix, int iy,
     rhsT0 = rhsRange;
 
   // find intersection with x = p[ix] - tol / 2.
-  auto t = paraCalculator(poly, ix, p[ix] - tol / 2, t0, tol);
-  auto rhsT = paraCalculator(rhsPoly, ix, p[ix] - tol / 2, rhsT0, tol);
+  auto t = paraCalculator(poly, ix, p[ix] - tol / 2, t0, range, tol);
+  auto rhsT =
+      paraCalculator(rhsPoly, ix, p[ix] - tol / 2, rhsT0, rhsRange, tol);
   if ((t > 0 && t < range) && (rhsT > 0 && rhsT < rhsRange))
     return poly(t)[iy] < rhsPoly(rhsT)[iy] ? -1 : 1;
   // find intersection with x = p[ix] + tol / 2.
-  t = paraCalculator(poly, ix, p[ix] + tol / 2, t0, tol);
-  rhsT = paraCalculator(rhsPoly, ix, p[ix] + tol / 2, rhsT0, tol);
+  t = paraCalculator(poly, ix, p[ix] + tol / 2, t0, range, tol);
+  rhsT = paraCalculator(rhsPoly, ix, p[ix] + tol / 2, rhsT0, rhsRange, tol);
   if ((t > 0 && t < range) && (rhsT > 0 && rhsT < rhsRange))
     return poly(t)[iy] < rhsPoly(rhsT)[iy] ? -1 : 1;
 

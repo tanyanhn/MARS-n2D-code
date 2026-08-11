@@ -179,9 +179,10 @@ OPTNONE_FUNC
 
  protected:
   static Real paraCalculator(const auto& poly, int ix, Real x, Real t0,
-                             Real tol) {
+                             Real upperBound, Real tol) {
     auto xPoly = getComp(poly, ix);
-    return root(xPoly - x, t0, tol, newtonMaxIter());
+    return auditedRoot(xPoly - x, t0, tol, newtonMaxIter(),
+                       ScalarRootCallSite::CurveComparison, 0, upperBound);
   };
 
   // friend helpers

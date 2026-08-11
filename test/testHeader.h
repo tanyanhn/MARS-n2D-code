@@ -6,6 +6,7 @@
 #include "Marsn2D/InterfaceGraph.h"
 #include "Marsn2D/InterfaceGraphFactory.h"
 #include "Marsn2D/MARSReadJson.hpp"
+#include "RootAuditRecorder.h"
 #include "catch_amalgamated.hpp"
 
 using namespace std;

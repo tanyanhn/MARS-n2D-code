@@ -160,8 +160,9 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
         } else if (x > p1[ix]) {
           brk = monotonicKnotsDist[i];
         } else {
-          brk = root(xPoly - x, monotonicKnotsDist[i] / 2, tol,
-                     newtonMaxIter());
+          brk = auditedRoot(xPoly - x, monotonicKnotsDist[i] / 2, tol,
+                            newtonMaxIter(), ScalarRootCallSite::PointLocation,
+                            0, monotonicKnotsDist[i]);
         }
         if (brk < tol || brk > monotonicKnotsDist[i] - tol) {
           if (brk < tol && brk > -tol)
@@ -171,10 +172,13 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
             brk = monotonicKnotsDist[i];
           else {
             if (brk < -tol)
-              brk = root(xPoly - x, tol, tol, newtonMaxIter());
+              brk = auditedRoot(xPoly - x, tol, tol, newtonMaxIter(),
+                                ScalarRootCallSite::PointLocation, 0,
+                                monotonicKnotsDist[i]);
             else if (brk > monotonicKnotsDist[i] + tol)
-              brk = root(xPoly - x, monotonicKnotsDist[i] - tol, tol,
-                         newtonMaxIter());
+              brk = auditedRoot(
+                  xPoly - x, monotonicKnotsDist[i] - tol, tol, newtonMaxIter(),
+                  ScalarRootCallSite::PointLocation, 0, monotonicKnotsDist[i]);
 
             if (brk <= tol && brk >= -tol)
               brk = 0;

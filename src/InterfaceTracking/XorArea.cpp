@@ -105,14 +105,18 @@ Real segIntCurve(Point pt, Point grad, const Crv &crv, Real tol) {
   auto ycf = getComp(polys[id], 1);
   if (abs(grad[0]) < tol * norm(grad, 2)) {
     xcf[0] -= pt[0];
-    Real t = fzero(xcf, xcf.der(), t0, 10, (knots[id + 1] - knots[id]) * tol);
+    const Real localRange = knots[id + 1] - knots[id];
+    Real t = auditedRoot(xcf, t0, localRange * tol, 10,
+                         ScalarRootCallSite::XorAreaVertical, 0, localRange);
     Point apt = polys[id](t);
     return ((apt[1] - pt[1]) / grad[1] > 0) ? norm(apt[1] - pt[1], 2)
                                             : -norm(apt[1] - pt[1], 2);
   }
   if (abs(grad[1]) < tol * norm(grad, 2)) {
     ycf[0] -= pt[1];
-    Real t = fzero(ycf, ycf.der(), t0, 10, (knots[id + 1] - knots[id]) * tol);
+    const Real localRange = knots[id + 1] - knots[id];
+    Real t = auditedRoot(ycf, t0, localRange * tol, 10,
+                         ScalarRootCallSite::XorAreaHorizontal, 0, localRange);
     Point apt = polys[id](t);
     return ((apt[0] - pt[0]) / grad[0] > 0) ? norm(apt[0] - pt[0], 2)
                                             : -norm(apt[0] - pt[0], 2);
@@ -121,7 +125,9 @@ Real segIntCurve(Point pt, Point grad, const Crv &crv, Real tol) {
   ycf[0] -= pt[1];
   xcf[0] -= pt[0];
   auto coef = ycf - xcf * k;
-  Real t = fzero(coef, coef.der(), t0, 10, (knots[id + 1] - knots[id]) * tol);
+  const Real localRange = knots[id + 1] - knots[id];
+  Real t = auditedRoot(coef, t0, localRange * tol, 10,
+                       ScalarRootCallSite::XorAreaGeneral, 0, localRange);
   Point apt = polys[id](t);
   if (abs(grad[0]) > abs(grad[1]))
     return ((apt[0] - pt[0]) / grad[0] > 0) ? norm(apt - pt, 2)

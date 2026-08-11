@@ -1,6 +1,7 @@
 #ifndef POLYNOMIAL_H
 #define POLYNOMIAL_H
 
+#include "RootFinding.h"
 #include "numlib.h"
 #include "static_for.h"
 
@@ -246,6 +247,54 @@ inline CoefType root(const Polynomial<Order, CoefType> &poly, Real x0, Real tol,
                  int maxIter) {
   auto q = poly.der();
   return fzero(poly, q, x0, maxIter, tol);
+}
+
+template <class CoefType, int Order>
+inline CoefType auditedRoot(const Polynomial<Order, CoefType> &poly, Real x0,
+                            Real tol, int maxIter, ScalarRootCallSite callSite,
+                            Real lowerBound, Real upperBound) {
+  if (scalarRootAuditObserver() == nullptr) return root(poly, x0, tol, maxIter);
+
+  ScalarRootAuditRecord record;
+  record.callSite = callSite;
+  record.coefficientCount = Order;
+  record.coefficients.reserve(Order);
+  for (int i = 0; i < Order; ++i)
+    record.coefficients.push_back(static_cast<long double>(poly[i]));
+  record.initialValue = x0;
+  record.residualTolerance = tol;
+  record.maxIterations = maxIter;
+  record.hasExpectedDomain = true;
+  record.lowerBound = lowerBound;
+  record.upperBound = upperBound;
+
+  try {
+    const CoefType value = root(poly, x0, tol, maxIter);
+    record.legacyStatus = ScalarRootLegacyStatus::Returned;
+    record.legacyX = static_cast<Real>(value);
+    record.legacyFx = static_cast<long double>(poly(value));
+    notifyScalarRootAudit(record);
+    return value;
+  } catch (...) {
+    record.legacyStatus = ScalarRootLegacyStatus::Threw;
+    notifyScalarRootAudit(record);
+    throw;
+  }
+}
+
+template <class CoefType, int Order>
+inline ScalarRootResult rootResult(
+    const Polynomial<Order, CoefType> &poly, Real x0,
+    const ScalarRootOptions &options = ScalarRootOptions()) {
+  const auto derivative = poly.der();
+  return backtrackingNewtonResult(poly, derivative, x0, options);
+}
+
+template <class CoefType, int Order>
+inline ScalarRootResult secantRootResult(
+    const Polynomial<Order, CoefType> &poly, Real x0, Real x1,
+    const ScalarRootOptions &options = ScalarRootOptions()) {
+  return secantResult(poly, x0, x1, options);
 }
 
 template <class CoefType, class Inserter, int Order>
