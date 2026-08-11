@@ -9,7 +9,9 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "RELEASE")
   set(COMPLIE_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_RELEASE}")
 endif()
 
-set(LIST_TEST testPolynomial TestCutCell TestInterfaceGraph TestMARSn2D)
+set(LIST_TEST testPolynomial TestCutCell TestInterfaceGraph TestMARSn2D
+              RootFindingAuditCorpus RootMultiplicityGeometry
+              RootSeedLocalization RootCandidateCertificate)
 foreach(test ${LIST_TEST})
   message(STATUS "test ${test}")
   add_executable(${test} ${test}.cpp)
@@ -31,6 +33,20 @@ foreach(test ${LIST_TEST})
   message("-- Target compiler flags are: ${COMPLIE_FLAGS}")
 endforeach(test)
 
+target_link_libraries(RootSeedLocalization GSL::gsl GSL::gslcblas)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(
+  NAME RootStoppingAuditAnalysis
+  COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/test_analyze_root_stopping.py
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(
+  NAME RootGeometryAuditAnalysis
+  COMMAND ${Python3_EXECUTABLE} -B
+          ${CMAKE_CURRENT_SOURCE_DIR}/test_analyze_root_geometry.py
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 # set(LIST_TEST TestCurveFactory TestBA TestIT TestFL TestIT)
 set(LIST_TEST)
 foreach(test ${LIST_TEST})
@@ -48,6 +64,16 @@ foreach(test ${LIST_TEST})
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/test)
   message("-- Target compiler flags are: ${COMPLIE_FLAGS}")
 endforeach(test)
+
+add_executable(RootFindingBenchmark RootFindingBenchmark.cpp)
+target_link_libraries(RootFindingBenchmark ${MAIN_LIB} fmt::fmt)
+
+add_executable(RootFindingReplayBenchmark RootFindingReplayBenchmark.cpp)
+target_link_libraries(RootFindingReplayBenchmark ${MAIN_LIB} fmt::fmt)
+
+add_executable(RootProtectionReplayBenchmark RootProtectionReplayBenchmark.cpp)
+target_link_libraries(RootProtectionReplayBenchmark ${MAIN_LIB} fmt::fmt
+                      GSL::gsl GSL::gslcblas)
 
 add_executable(
   UnitTest

@@ -1,6 +1,7 @@
 #ifndef POLYNOMIAL_H
 #define POLYNOMIAL_H
 
+#include "RootFinding.h"
 #include "numlib.h"
 #include "static_for.h"
 
@@ -246,6 +247,96 @@ inline CoefType root(const Polynomial<Order, CoefType> &poly, Real x0, Real tol,
                  int maxIter) {
   auto q = poly.der();
   return fzero(poly, q, x0, maxIter, tol);
+}
+
+template <class CoefType, int Order>
+inline CoefType auditedRoot(const Polynomial<Order, CoefType> &poly, Real x0,
+                            Real tol, int maxIter, ScalarRootCallSite callSite,
+                            Real lowerBound, Real upperBound,
+                            const ScalarRootAuditMetadata *metadata = nullptr) {
+  if (scalarRootAuditObserver() == nullptr) return root(poly, x0, tol, maxIter);
+
+  ScalarRootAuditRecord record;
+  record.callSite = callSite;
+  if (metadata != nullptr) record.metadata = *metadata;
+  record.coefficientCount = Order;
+  record.coefficients.reserve(Order);
+  for (int i = 0; i < Order; ++i)
+    record.coefficients.push_back(static_cast<long double>(poly[i]));
+  record.initialValue = x0;
+  record.residualTolerance = tol;
+  record.maxIterations = maxIter;
+  record.hasExpectedDomain = true;
+  record.lowerBound = lowerBound;
+  record.upperBound = upperBound;
+
+  try {
+    const CoefType value = root(poly, x0, tol, maxIter);
+    record.legacyStatus = ScalarRootLegacyStatus::Returned;
+    record.legacyX = static_cast<Real>(value);
+    record.legacyFx = static_cast<long double>(poly(value));
+    notifyScalarRootAudit(record);
+    return value;
+  } catch (...) {
+    record.legacyStatus = ScalarRootLegacyStatus::Threw;
+    notifyScalarRootAudit(record);
+    throw;
+  }
+}
+
+template <class CoefType, int Order>
+inline CoefType configuredRoot(
+    const Polynomial<Order, CoefType> &poly, Real x0, Real tol, int maxIter,
+    ScalarRootCallSite callSite, Real lowerBound, Real upperBound,
+    const ScalarRootAuditMetadata *metadata = nullptr) {
+  // CSV audit mode intentionally preserves the legacy reference path. A/B
+  // timing and hybrid-result tests must run without MARS_ROOT_AUDIT_CSV.
+  if (scalarRootStrategy() == ScalarRootStrategy::LegacyNewton ||
+      !scalarRootCallSiteSupportsHybrid(callSite) ||
+      scalarRootAuditObserver() != nullptr)
+    return auditedRoot(poly, x0, tol, maxIter, callSite, lowerBound, upperBound,
+                       metadata);
+
+  ScalarRootOptions secantOptions;
+  secantOptions.residualTolerance = tol;
+  secantOptions.maxIterations = maxIter;
+  secantOptions.maxBacktracks = static_cast<int>(newtonSubCount());
+  secantOptions.enforceDomain = true;
+  secantOptions.lowerBound = lowerBound;
+  secantOptions.upperBound = upperBound;
+  ScalarRootOptions newtonOptions = secantOptions;
+  newtonOptions.enforceDomain = false;
+
+  const auto secant = secantResult(poly, lowerBound, upperBound, secantOptions);
+  if (secant.converged()) return static_cast<CoefType>(secant.x);
+
+  // Construct the derivative only when secant actually needs the fallback.
+  // This is the production path whose cost is measured by the A/B tests.
+  const auto derivative = poly.der();
+  const auto newton =
+      backtrackingNewtonResult(poly, derivative, x0, newtonOptions);
+  if (!newton.converged())
+    throw std::runtime_error(fmt::v11::format(
+        "configured root strategy failed, secant status = {}, Newton status = "
+        "{}\n",
+        scalarRootStatusName(secant.status),
+        scalarRootStatusName(newton.status)));
+  return static_cast<CoefType>(newton.x);
+}
+
+template <class CoefType, int Order>
+inline ScalarRootResult rootResult(
+    const Polynomial<Order, CoefType> &poly, Real x0,
+    const ScalarRootOptions &options = ScalarRootOptions()) {
+  const auto derivative = poly.der();
+  return backtrackingNewtonResult(poly, derivative, x0, options);
+}
+
+template <class CoefType, int Order>
+inline ScalarRootResult secantRootResult(
+    const Polynomial<Order, CoefType> &poly, Real x0, Real x1,
+    const ScalarRootOptions &options = ScalarRootOptions()) {
+  return secantResult(poly, x0, x1, options);
 }
 
 template <class CoefType, class Inserter, int Order>
