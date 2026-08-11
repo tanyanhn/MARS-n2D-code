@@ -10,7 +10,8 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "RELEASE")
 endif()
 
 set(LIST_TEST testPolynomial TestCutCell TestInterfaceGraph TestMARSn2D
-              RootFindingAuditCorpus RootMultiplicityGeometry)
+              RootFindingAuditCorpus RootMultiplicityGeometry
+              RootSeedLocalization)
 foreach(test ${LIST_TEST})
   message(STATUS "test ${test}")
   add_executable(${test} ${test}.cpp)

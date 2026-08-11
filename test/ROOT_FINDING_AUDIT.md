@@ -32,7 +32,7 @@ returned to geometry code.
 ```sh
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure \
-  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus)$'
+  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization)$'
 ```
 
 `testPolynomial` includes synthetic success/failure cases and a polynomial
@@ -51,14 +51,24 @@ and coefficients. Its geometry cases distinguish grid-aligned extrema, which
 `4e-12` to either side of a grid line, which exercise near-tangent crossing and
 non-crossing decisions.
 
+`RootMultiplicityGeometry` maps same-side and exceptional initial-error ratios
+for isolated multiple roots. `RootSeedLocalization` is a test-only,
+function-value-only prototype: it refines a unique sign-change cell for a
+simple-root candidate, or locates a unique local valley of `|f|` and chooses an
+outer-to-inner same-side pair for an even-root candidate. A sampled valley is
+not a root certificate; the tests therefore include a positive local minimum
+that must fail the residual postcondition. Multiple candidates are reported as
+ambiguous. The fixed sampling grid is not a certified-complete intersection
+detector and is not used by production geometry code.
+
 Run the short geometry tests in both production modes with CSV auditing off:
 
 ```sh
 ctest --test-dir build --output-on-failure \
-  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus)$'
+  -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization)$'
 MARS_ROOT_STRATEGY=hybrid \
   ctest --test-dir build --output-on-failure \
-    -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus)$'
+    -R '^(testPolynomial|TestCutCell|TestInterfaceGraph|RootFindingAuditCorpus|RootMultiplicityGeometry|RootSeedLocalization)$'
 ```
 
 ## Collect audit CSV files
