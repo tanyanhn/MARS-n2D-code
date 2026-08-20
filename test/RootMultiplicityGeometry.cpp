@@ -1,8 +1,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <limits>
 #include <numeric>
+#include <ostream>
+#include <string>
 #include <vector>
 
 #include "Core/Curve.h"
@@ -234,7 +240,11 @@ SecantBasinSummary scanSecantBasins(const Polynomial<4, Real>& polynomial,
                                     const std::vector<Real>& roots,
                                     Real sampleLower, Real sampleUpper,
                                     Real domainLower, Real domainUpper,
-                                    int sampleCount = 20) {
+                                    int sampleCount = 20,
+                                    const std::string& caseId = "",
+                                    Real targetRoot =
+                                        std::numeric_limits<Real>::quiet_NaN(),
+                                    std::ostream* csv = nullptr) {
   REQUIRE(sampleLower >= domainLower);
   REQUIRE(sampleUpper <= domainUpper);
   REQUIRE(sampleLower < sampleUpper);
@@ -263,6 +273,7 @@ SecantBasinSummary scanSecantBasins(const Polynomial<4, Real>& polynomial,
       if (first == second) continue;
       const auto result = secantRootResult(polynomial, samples[first],
                                            samples[second], options);
+      std::string rootClass = "none";
       if (result.converged()) {
         const auto nearest = std::min_element(
             roots.begin(), roots.end(), [&](Real lhs, Real rhs) {
@@ -271,25 +282,47 @@ SecantBasinSummary scanSecantBasins(const Polynomial<4, Real>& polynomial,
         if (nearest != roots.end() &&
             std::abs(result.x - *nearest) <= rootAssignmentTolerance) {
           ++summary.convergedByRoot[std::distance(roots.begin(), nearest)];
+          rootClass = std::abs(*nearest - targetRoot) <=
+                              rootAssignmentTolerance
+                          ? "target"
+                          : "competitor";
         } else {
           ++summary.residualOnlySuccesses;
+          rootClass = "residual-only";
         }
-        continue;
+      } else {
+        switch (result.status) {
+          case ScalarRootStatus::OutsideDomain:
+            ++summary.outsideDomain;
+            break;
+          case ScalarRootStatus::SecantDenominatorTooSmall:
+            ++summary.denominatorFailures;
+            break;
+          case ScalarRootStatus::MaxIterations:
+            ++summary.maxIterations;
+            break;
+          default:
+            ++summary.otherFailures;
+            break;
+        }
       }
-
-      switch (result.status) {
-        case ScalarRootStatus::OutsideDomain:
-          ++summary.outsideDomain;
-          break;
-        case ScalarRootStatus::SecantDenominatorTooSmall:
-          ++summary.denominatorFailures;
-          break;
-        case ScalarRootStatus::MaxIterations:
-          ++summary.maxIterations;
-          break;
-        default:
-          ++summary.otherFailures;
-          break;
+      if (csv != nullptr) {
+        REQUIRE_FALSE(caseId.empty());
+        *csv << caseId << ',';
+        for (std::size_t index = 0; index < roots.size(); ++index) {
+          if (index != 0) *csv << '|';
+          *csv << std::setprecision(17) << roots[index];
+        }
+        const bool insideDomain = std::isfinite(result.x) &&
+                                  result.x >= domainLower &&
+                                  result.x <= domainUpper;
+        *csv << ',' << targetRoot << ',' << sampleLower << ',' << sampleUpper
+             << ',' << domainLower << ',' << domainUpper << ',' << sampleCount
+             << ',' << first << ',' << second << ',' << samples[first] << ','
+             << samples[second] << ',' << scalarRootStatusName(result.status)
+             << ',' << rootClass << ',' << result.iterations << ',' << result.x
+             << ',' << result.fx << ',' << std::abs(result.x - targetRoot)
+             << ',' << static_cast<int>(insideDomain) << '\n';
       }
     }
   }
@@ -310,7 +343,8 @@ struct ResidualScaleSummary {
 };
 
 ResidualScaleSummary scanResidualScaleAndMultiplicity(
-    bool scaleResidualTolerance) {
+    bool scaleResidualTolerance, const std::string& policy = "",
+    std::ostream* csv = nullptr) {
   constexpr std::array<Real, 5> scales{1, 1e-4, 1e-8, 1e-12, 1e-16};
   constexpr Real root = 0.373;
   constexpr Real outer = root + 0.2;
@@ -349,6 +383,19 @@ ResidualScaleSummary scanResidualScaleAndMultiplicity(
         } else {
           ++summary.residualOnlySuccess;
         }
+      }
+
+      if (csv != nullptr) {
+        REQUIRE_FALSE(policy.empty());
+        const bool parameterAccepted =
+            result.converged() && std::abs(result.x - root) <= parameterTolerance;
+        *csv << std::setprecision(17) << policy << ',' << multiplicity << ','
+             << scale << ',' << options.residualTolerance << ','
+             << scalarRootStatusName(result.status) << ',' << result.iterations
+             << ',' << result.x << ',' << result.fx << ','
+             << std::abs(result.x - root) << ','
+             << static_cast<int>(result.converged() && result.iterations == 0)
+             << ',' << static_cast<int>(parameterAccepted) << '\n';
       }
 
       if (scaleIndex == 0) {
@@ -1339,4 +1386,57 @@ TEST_CASE("Candidate domains reject competing secant attraction basins",
       secantRootResult(doubleAndSimpleRoot, 0.06, 0.38, localOptions);
   REQUIRE_FALSE(rejected.converged());
   REQUIRE(rejected.status == ScalarRootStatus::OutsideDomain);
+}
+
+TEST_CASE("Export controlled root-finding figure data",
+          "[.thesis-figure-export]") {
+  const char* rawDirectory = std::getenv("MARS_THESIS_FIGURE_DATA_DIR");
+  REQUIRE(rawDirectory != nullptr);
+  const std::filesystem::path directory(rawDirectory);
+  std::filesystem::create_directories(directory);
+
+  std::ofstream basin(directory / "secant-attraction-basins.csv");
+  REQUIRE(basin.is_open());
+  basin << "case_id,root_list,target_root,sample_lower,sample_upper,"
+           "domain_lower,domain_upper,sample_count,first_index,second_index,"
+           "x0,x1,status,root_class,iterations,x,fx,target_parameter_error,"
+           "inside_domain\n";
+  const Polynomial<4, Real> simple{-0.09375, 0.6875, -1.5, 1};
+  const Polynomial<4, Real> mixed{-0.046875, 0.4375, -1.25, 1};
+  const std::vector<Real> simpleRoots{0.25, 0.5, 0.75};
+  const std::vector<Real> mixedRoots{0.25, 0.75};
+  const auto simpleGlobal = scanSecantBasins(
+      simple, simpleRoots, 0, 1, 0, 1, 20, "simple-global", 0.5, &basin);
+  const auto mixedGlobal = scanSecantBasins(
+      mixed, mixedRoots, 0, 1, 0, 1, 20, "mixed-global", 0.25, &basin);
+  const auto simpleLocal = scanSecantBasins(
+      simple, simpleRoots, 0.35, 0.65, 0.35, 0.65, 20, "simple-local", 0.5,
+      &basin);
+  const auto mixedLocal = scanSecantBasins(
+      mixed, mixedRoots, 0.05, 0.45, 0.05, 0.45, 20, "mixed-local", 0.25,
+      &basin);
+  REQUIRE(simpleGlobal.convergedByRoot == std::vector<int>{96, 134, 96});
+  REQUIRE(simpleGlobal.outsideDomain == 54);
+  REQUIRE(mixedGlobal.convergedByRoot == std::vector<int>{194, 94});
+  REQUIRE(mixedGlobal.outsideDomain == 92);
+  REQUIRE(simpleLocal.convergedByRoot == std::vector<int>{0, 364, 0});
+  REQUIRE(simpleLocal.outsideDomain == 16);
+  REQUIRE(mixedLocal.convergedByRoot == std::vector<int>{279, 0});
+  REQUIRE(mixedLocal.outsideDomain == 101);
+
+  std::ofstream stopping(directory / "root-stopping-multiplicity-scale.csv");
+  REQUIRE(stopping.is_open());
+  stopping << "policy,multiplicity,scale,residual_tolerance,status,iterations,"
+               "x,fx,parameter_error,zero_iteration,parameter_accepted\n";
+  const auto absolute =
+      scanResidualScaleAndMultiplicity(false, "absolute", &stopping);
+  const auto normalized = scanResidualScaleAndMultiplicity(
+      true, "scale-normalized", &stopping);
+  REQUIRE(absolute.zeroIteration == 15);
+  REQUIRE(absolute.parameterAccepted == 3);
+  REQUIRE(normalized.zeroIteration == 0);
+  REQUIRE(normalized.parameterAccepted == 5);
+  REQUIRE(normalized.scaleStatusMismatches == 0);
+  REQUIRE(normalized.scaleIterationMismatches == 0);
+  REQUIRE(normalized.parameterClassMismatches == 0);
 }
