@@ -1,5 +1,6 @@
 close all
 clear
+addpath 'export_fig-3.54';
 
 % Shape = "Disk4";
 % Shape = "Disk5";
@@ -41,7 +42,7 @@ A = A ./ A(:, 1);
 B = B ./ B(:, 1);
 
 % fillColor = 'kmgrcb';
-fillColor = getColor();
+fillColor = getColor(regexprep(Shape, '\d+$', ''));
 fillColor{rows1} = 'k';
 t = linspace(0, 1, cols1);
 fig = figure;
@@ -60,7 +61,7 @@ mkdir('tmp');
 filename = 'tmp/markers.png';
 % ylim(ax1, ylim_range);
 set(gcf, 'Color', 'w');
-export_fig('-q101', '-m4', fig, filename);
+export_fig('-silent', '-q101', '-m4', fig, filename);
 hold(ax1, 'off');
 fig = figure;
 ax2 = axes('FontSize', 23); % 创建坐标轴时直接指定属性
@@ -77,7 +78,7 @@ end
 filename = 'tmp/lengths.png';
 % ylim(ax2, ylim_range);
 set(gcf, 'Color', 'w');
-export_fig('-q101', '-m4', fig, filename);
+export_fig('-silent', '-q101', '-m4', fig, filename);
 hold(ax2, 'off');
 
 fclose(hd1);

@@ -14,7 +14,8 @@ function write_geometry_bin(filepath, V, E, S, curves, splineE, yinsetResult)
 %   Curves (numCurves 次): Curve<2,6>::dump 格式
 %   S 光滑性 (numV 次):
 %       uint32 pairCount
-%       重复 pairCount 次: int32 eA, int8 fA, int32 eB, int8 fB
+%       int32[2*pairCount]: 各对的 eA, eB
+%       int8[2*pairCount]:  各对的 fA, fB
 %   newBoundaries (numNB 次):
 %       uint8 color[3]
 %       uint32 edgeCount
@@ -90,8 +91,9 @@ function write_geometry_bin(filepath, V, E, S, curves, splineE, yinsetResult)
         pairCount = size(wf, 1);
         fwrite(fid, uint32(pairCount), 'uint32');
         if pairCount > 0
-            fwrite(fid, int32(wf(:, [1, 3]) - 0), 'int32'); % edges 0-based already
-            fwrite(fid, int8(wf(:, [2, 4])), 'int8');
+            % fwrite 按列写出，转置后逐对排列
+            fwrite(fid, int32(wf(:, [1, 3])'), 'int32'); % edges 0-based already
+            fwrite(fid, int8(wf(:, [2, 4])'), 'int8');
         end
     end
 

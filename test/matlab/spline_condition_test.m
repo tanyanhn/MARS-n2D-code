@@ -93,7 +93,7 @@ for s_idx = 1:length(type_list)
         addpath export_fig-3.54\ % 如果你有这个库
         ax = gca;
         ax.FontSize = 14;
-        export_fig(f, file_name);
+        export_fig(f, file_name, '-silent');
         fprintf('    图片已保存: %s\n', file_name);
     catch
         saveas(f, file_name); % 使用 MATLAB 自带保存作为备选

@@ -138,7 +138,7 @@ function multi_sample_spline_demo()
     axis tight 
     f = gca;
     f.FontSize = 14;
-    export_fig(f, "Not-a-knot_illResult.png");
+    export_fig(f, "Not-a-knot_illResult.png", '-silent');
     % === 2. 计算收敛阶 ===
 n = length(error);
 orders = zeros(1, n); % 初始化收敛阶数组
