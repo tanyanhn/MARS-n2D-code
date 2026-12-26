@@ -227,7 +227,7 @@ Curve<Dim, Order>::makeMonotonic(Real tol) const {
         ex.insert(ex.begin(), (Real)0);
       else
         ex.front() = 0;
-      if (ex.back() < validDomain.hi()[0] - tol)
+      if (ex.size() == 1 || ex.back() < validDomain.hi()[0] - tol)
         ex.push_back(validDomain.hi()[0]);
       else
         ex.back() = validDomain.hi()[0];

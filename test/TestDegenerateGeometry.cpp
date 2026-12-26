@@ -138,6 +138,57 @@ TEST_CASE("Locate a point above or below a contact of two curves.",
           vector<int>{1, 1, 0});
 }
 
+TEST_CASE("Locate a point above a contact of two curves touching again.",
+          "[Regression][Locate]") {
+  // The curves touch at the origin and at x = 1/2, since the difference of the
+  // heights is (u (u - 1/2))^2 for x = u / 2 + u^2 and u = 1 - t.
+  Polynomial<4, Point> down, up;
+  down[0] = Point{1.5, 3.5};
+  down[1] = Point{-2.5, -8.5};
+  down[2] = Point{1, 7};
+  down[3] = Point{0, -2};
+  up[0] = Point{0, 0};
+  up[1] = Point{1, 1};
+  up[2] = Point{0, 1};
+  up[3] = Point{0, 0};
+  Curve<2, 4> lower(vector<Real>{0, 1}, vector<Polynomial<4, Point>>{down});
+  lower.concat(polyline<4>({{0, 0}, {0, -1}, {1.5, -1}, {1.5, 3.5}}));
+  Curve<2, 4> upper(vector<Real>{0, 1}, vector<Polynomial<4, Point>>{up});
+  upper.concat(polyline<4>({{1, 2}, {1, 4}, {-1, 4}, {-1, 0}, {0, 0}}));
+  vector<OrientedJordanCurve<2, 4>> loops{lower, upper};
+  if (GENERATE(false, true)) std::swap(loops[0], loops[1]);
+  REQUIRE(PointsLocater(1e-10)(loops, {{0, 0.25}}, true) == vector<int>{1});
+}
+
+TEST_CASE("Locate a point by a curve with a large speed.",
+          "[Regression][Locate]") {
+  const Real tol = 1e-12;
+  Polynomial<4, Point> side;  // from (0, 0) to (1, 1) in the time 1 / 16
+  side[0] = Point{0, 0};
+  side[1] = Point{16, 16};
+  side[2] = Point{0, 0};
+  side[3] = Point{0, 0};
+  Curve<2, 4> crv(vector<Real>{0, 1. / 16},
+                  vector<Polynomial<4, Point>>{side});
+  crv.concat(polyline<4>({{1, 1}, {0, 1}, {0, 0}}));
+  vector<OrientedJordanCurve<2, 4>> loops{crv};
+  REQUIRE(PointsLocater(tol)(loops, {{8 * tol, 4 * tol}, {4 * tol, 8 * tol}},
+                             true) == vector<int>{-1, 1});
+}
+
+TEST_CASE("Intersection of segments with different lengths.",
+          "[Regression][SegmentsIntersector]") {
+  const Real tol = 1e-6;
+  Segment<2> shorter(Point{0, 0}, Point{0.01, 0});
+  Point p, q;
+  // the distance of the longer segment is beyond or within the tolerance
+  for (auto [y, number] : {std::pair<Real, int>{5e-5, 0}, {5e-7, 1}}) {
+    Segment<2> longer(Point{0.005, y}, Point{0.005, 1 + y});
+    REQUIRE((int)intersect(shorter, longer, p, q, tol) == number);
+    REQUIRE((int)intersect(longer, shorter, p, q, tol) == number);
+  }
+}
+
 TEST_CASE("Adaptive spacing outside of the curvature range.",
           "[Regression][Curvature]") {
   auto hl = Marsn2D::HLGeneratorFactory::create(0.1, 5, 10, 0.1,
@@ -157,6 +208,8 @@ TEST_CASE("Kinks of an empty complex.", "[Regression][SimplicialComplex]") {
   REQUIRE(!kinks.contain(vertex));
   REQUIRE(kinks.erase(vertex) == 0);
   kinks.insert(vertex);
+  auto& self = kinks;
+  kinks = self;
   REQUIRE(kinks.contain(vertex));
   REQUIRE(!kinks.contain(Sim{std::initializer_list<int>{3, 4}}));
   REQUIRE(kinks.erase(vertex) == 1);
@@ -242,6 +295,47 @@ TEST_CASE("Cell with a tiny hole.", "[Regression][CutCell]") {
       yinset.cutCell(Box<2>(0, 3), Interval<2>{Point{0, 0}, Point{1, 1}});
   REQUIRE(tags[1][1] == 0);
   REQUIRE(std::abs(cells[1][1]->area() - (0.0625 - 4 * r * r)) < 1e-14);
+}
+
+TEST_CASE("Cell with a small region or hole at its center.",
+          "[Regression][CutCell]") {
+  distTol(1e-12);
+  newtonTol(1e-15);
+  const Real r = GENERATE(1. / 32, 1e-5, 1e-7, 1e-8);
+  const bool hole = GENERATE(false, true);
+  const bool addInner = GENERATE(false, true);
+  auto square = [](Real r) {
+    return createRect<4>({0.5 - r, 0.5 - r}, {0.5 + r, 0.5 + r});
+  };
+  // The outer boundary of the hole lies in the cell or in other cells.
+  const Real outer = GENERATE(31. / 64, 1.25);
+  if (!hole && outer > 1) return;
+  auto yinset = hole ? makeYinSet<4>({square(outer), square(r).reverse()}, 1e-12)
+                     : makeYinSet<4>({square(r)}, 1e-12);
+  auto [cells, boundary, tags] = yinset.cutCell(
+      Box<2>(0, 2), Interval<2>{Point{-1, -1}, Point{2, 2}}, addInner);
+  const Real side = hole ? std::min(2 * outer, 1.) : 0;
+  const Real exact = side * side + (hole ? -4 : 4) * r * r;
+  const Real got = cells[1][1]       ? cells[1][1]->area()
+                   : tags[1][1] == 2 ? 1
+                                     : 0;
+  REQUIRE(std::abs(got - exact) < 1e-12);
+}
+
+TEST_CASE("Pasting after the cancellation of an edge.",
+          "[Regression][PastingMap]") {
+  PastingMap<4> pasting(1e-10);
+  pasting.setPeriod(4);
+  auto line = [](const vector<Point>& pts) { return polyline<4>(pts); };
+  pasting.addCellEdge(line({{0.5, 0}, {0.5, 1}}), 0.5, 2.5, true);
+  pasting.addCellEdge(line({{0.5, 1}, {0.5, 0}}), 2.5, 0.5, true);
+  pasting.addCellEdge(line({{0.75, 1}, {0, 0.5}}), 2.25, 3.5, true);
+  pasting.addCellEdge(line({{0, 0.5}, {0, 0}, {1, 0}, {1, 1}, {0.75, 1}}), 3.5,
+                      2.25, false);
+  vector<OrientedJordanCurve<2, 4>> loops;
+  pasting.formClosedLoops(loops);
+  REQUIRE(loops.size() == 1);
+  REQUIRE(std::abs(area(loops[0]) - 0.8125) < 1e-12);
 }
 
 TEST_CASE("Pasting two loops at the corner of a cell.",
@@ -370,39 +464,50 @@ TEST_CASE("Cut cells by a polygon with vertices next to grid lines.",
           "[Regression][CutCell]") {
   RootParameters parameters;
   newtonTol(GENERATE(2e-20, 2e-16));
-  // Each vertex misses the grid lines by some rounding errors of double.
-  auto yinset = makeYinSet<4>(
-      {polyline<4>({{0.87499999999999989, 0.13059894162760305},
-                    {0.62219348528917107, 0.75},
-                    {0.12499999999999996, 0.75},
-                    {0.33570805907688367, 0.37499999999999994},
-                    {0.87499999999999989, 0.13059894162760305}})},
-      1e-12);
+  // Some vertices miss the grid lines by some rounding errors of double. An edge
+  // of the second polygon runs along a grid line.
+  const vector<vector<Point>> polygons{{{0.87499999999999989, 0.13059894162760305},
+                                        {0.62219348528917107, 0.75},
+                                        {0.12499999999999996, 0.75},
+                                        {0.33570805907688367, 0.37499999999999994},
+                                        {0.87499999999999989, 0.13059894162760305}},
+                                       {{0.77159516155924357, 0.50000000000000011},
+                                        {0.24737944631514425, 0.75000000000000033},
+                                        {0.25, 0.59805796775596609},
+                                        {0.1977582586751635, 0.375},
+                                        {0.36048648383353776, 0.37499999999999994},
+                                        {0.61760668224451365, 0.25},
+                                        {0.64438491356664751, 0.34778621371783791},
+                                        {0.77159516155924357, 0.50000000000000011}}};
+  auto yinset = makeYinSet<4>({polyline<4>(polygons[GENERATE(0, 1)])}, 1e-12);
   REQUIRE(std::abs(cutArea(yinset, 8) - yinset.area()) < 1e-11);
 }
 
-TEST_CASE("Cut cells by a filament whose sides have changed places.",
+TEST_CASE("Cut cells by a filament or gap whose sides have changed places.",
           "[Regression][CutCell]") {
+  const bool gap = GENERATE(false, true);
   const Real width = GENERATE(1e-9, 1e-7, 1e-5);
   const Real x = 0.32, d = 1e-3, e = width / 2;
   // The sides are in the wrong order for 0.36 < y < 0.52, hence throughout the
   // cell (2, 3).
-  auto yinset = makeYinSet<4>({polyline<4>({{x, 0.06},
-                                            {x + d, 0.1},
-                                            {x + d, 0.3},
-                                            {x - e, 0.36},
-                                            {x - e, 0.52},
-                                            {x + d, 0.6},
-                                            {x + d, 0.9},
-                                            {x, 0.94},
-                                            {x - d, 0.9},
-                                            {x - d, 0.6},
-                                            {x + e, 0.52},
-                                            {x + e, 0.36},
-                                            {x - d, 0.3},
-                                            {x - d, 0.1},
-                                            {x, 0.06}})},
-                              1e-12);
+  auto band = polyline<4>({{x, 0.06},
+                           {x + d, 0.1},
+                           {x + d, 0.3},
+                           {x - e, 0.36},
+                           {x - e, 0.52},
+                           {x + d, 0.6},
+                           {x + d, 0.9},
+                           {x, 0.94},
+                           {x - d, 0.9},
+                           {x - d, 0.6},
+                           {x + e, 0.52},
+                           {x + e, 0.36},
+                           {x - d, 0.3},
+                           {x - d, 0.1},
+                           {x, 0.06}});
+  vector<Curve<2, 4>> loops{band};
+  if (gap) loops = {createRect<4>({0.03, 0.03}, {0.97, 0.97}), band.reverse()};
+  auto yinset = makeYinSet<4>(loops, 1e-12);
   REQUIRE(std::abs(cutArea(yinset, 8) - yinset.area()) < width);
 }
 
@@ -469,6 +574,22 @@ TEST_CASE("Locate a point whose root is not reached by Newton's method.",
   // the boundary is at y = 0.01 for x = 1e-6
   REQUIRE(PointsLocater(1e-12)(loops, {{1e-6, 0.011}, {1e-6, 0.009}}, true) ==
           vector<int>{1, -1});
+}
+
+TEST_CASE("Monotonic pieces of a curve shorter than the tolerance.",
+          "[Regression][Curve]") {
+  const Real len = 1. / 1024;
+  Polynomial<4, Point> poly;  // (t^2, (t - len)^2)
+  poly[0] = Point{0, len * len};
+  poly[1] = Point{0, -2 * len};
+  poly[2] = Point{1, 1};
+  poly[3] = Point{0, 0};
+  Curve<2, 4> crv(vector<Real>{0, len}, vector<Polynomial<4, Point>>{poly});
+  for (Real tol : {0., len / 2, len, 2 * len}) {
+    auto [pieces, lengths] = crv.makeMonotonic(tol);
+    REQUIRE(lengths.size() == 1);
+    REQUIRE(lengths[0] == len);
+  }
 }
 
 TEST_CASE("Monotonic pieces at a multiple root of the derivative.",

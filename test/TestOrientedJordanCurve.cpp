@@ -211,7 +211,7 @@ bool TestOrientedJordanCurve::testRectangle(const string& input, const Real tol,
   }
   int pole = 0;
   rVec end = polys[polys.size() - 1](knots.back() - knots[knots.size() - 2]);
-  if (pt_cmp.compare(end, sw) != 0) {
+  if (pt_cmp.compare(end, corners.front()) != 0) {
     message = "Load wrong knot.";
     return false;
   }

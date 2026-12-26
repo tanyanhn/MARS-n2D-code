@@ -66,13 +66,21 @@ auto CutCellHelper<Order>::intersectGridLine(
     auto polys = monotonicCrv.getPolys();
     auto numPolys = polys.size();
     using localReal = long double;
+    // Adjacent pieces agree at their common knot up to the rounding error. If tol
+    // is smaller than that, an intersection next to the knot may be found on
+    // neither of them. These knots are added below unless it is found.
+    set<Real> nearKnots;
+    Vec<localReal, DIM> preEnd;
+    for (int k = 0; k < DIM; ++k)
+      preEnd[k] = Polynomial<Order, localReal>(
+          getComp(polys.back(), k))(monotonicKnotsDist.back());
     for (int i = 0; i < numPolys; ++i) {
       // lambda for xRow and yCol
       auto intersect = [tol](int curveIndex, int segmentIndex, int k,
                              localReal lo, const auto &xPoly,
                              const auto &auxiliaryPoly, localReal h,
                              localReal knotStart, localReal knotsDist,
-                             auto &intersectionsForCurve,
+                             auto &intersectionsForCurve, auto &nearKnots,
                              int newtonMaxIter)
 OPTNONE_FUNC
       {
@@ -83,19 +91,15 @@ OPTNONE_FUNC
           std::swap(p0, p1);
           swapped = true;
         }
-        // An end may miss the line by the rounding error of double. If tol is
-        // smaller than that, the root below may be rounded to the end and lost.
-        const localReal endTol = std::max<localReal>(
-            tol, 2e-16L * std::max({localReal(1), std::abs(p0), std::abs(p1)}));
-        int startRow = std::ceil((p0 - lo - endTol) / h);
-        int endRow = std::floor((p1 - lo + endTol) / h);
-        if (std::fabs(p0 - (lo + h * startRow)) <= endTol) {
+        int startRow = std::ceil((p0 - lo - tol) / h);
+        int endRow = std::floor((p1 - lo + tol) / h);
+        if (std::fabs(p0 - (lo + h * startRow)) <= tol) {
           auto value = knotStart + (!swapped ? 0 : knotsDist);
           intersectionsForCurve.insert(value);
           // auto p = xPoly(value);
           ++startRow;
         }
-        if (std::fabs(p1 - (lo + h * endRow)) <= endTol) {
+        if (std::fabs(p1 - (lo + h * endRow)) <= tol) {
           auto value = knotStart + (!swapped ? knotsDist : 0);
           intersectionsForCurve.insert(value);
           // auto p = xPoly(value);
@@ -134,7 +138,7 @@ OPTNONE_FUNC
           // row lies between p0 and p1, hence the piece contains a root, but
           // Newton's method may fail to converge; its result is not finite if
           // the derivative vanishes at the initial value. A root outside of the
-          // piece is dropped only if row is so close to p0 or p1 that it may
+          // piece is accepted only if row is so close to p0 or p1 that it may
           // have left the piece by rounding. The residual must be well below
           // the distance distTol() / 2 allowed by pastCells.
           if (!std::isfinite(intersection) ||
@@ -146,6 +150,8 @@ OPTNONE_FUNC
             intersectionsForCurve.insert(intersection + knotStart);
             // auto p = xPoly(intersection);
             // auto k = (p - row);
+          } else {
+            nearKnots.insert(knotStart + (intersection <= 0 ? 0 : knotsDist));
           }
         }
       };
@@ -153,15 +159,34 @@ OPTNONE_FUNC
       for (int k = 0; k < DIM; ++k) {
         Polynomial<Order, localReal> xPoly(getComp(polys[i], k));
         Polynomial<Order, localReal> auxiliaryPoly(getComp(polys[i], 1 - k));
+        // makeMonotonic counts the parameter from 0
+        const localReal knotStart =
+            jordanCrv.getKnots().front() + monotonicCrv.getKnots()[i];
+        if (std::floor((preEnd[k] - lo[k]) / h[k]) !=
+            std::floor((xPoly[0] - lo[k]) / h[k]))
+          nearKnots.insert(knotStart);
+        preEnd[k] = xPoly(monotonicKnotsDist[i]);
         intersect(curveIndex, i, k, lo[k], xPoly, auxiliaryPoly, h[k],
-                  // makeMonotonic counts the parameter from 0
-                  jordanCrv.getKnots().front() + monotonicCrv.getKnots()[i],
-                  monotonicKnotsDist[i],
-                  intersectionsForCurve, newtonMaxIter());
+                  knotStart, monotonicKnotsDist[i], intersectionsForCurve,
+                  nearKnots, newtonMaxIter());
       }
     }
     // pastCells compares endpoints with the same tolerance.
-    mergeIntersections(jordanCrv, intersectionsForCurve, distTol() / 2);
+    const Real mergeTol = distTol() / 2;
+    const Real front = jordanCrv.getKnots().front();
+    const Real back = jordanCrv.getKnots().back();
+    vector<Real> added;
+    for (Real knot : nearKnots) {
+      const bool found = std::any_of(
+          intersectionsForCurve.begin(), intersectionsForCurve.end(),
+          [&](Real t) {
+            const Real dist = std::abs(t - knot);
+            return std::min(dist, back - front - dist) < mergeTol;
+          });
+      if (!found) added.push_back(knot);
+    }
+    intersectionsForCurve.insert(added.begin(), added.end());
+    mergeIntersections(jordanCrv, intersectionsForCurve, mergeTol);
   }
 
   return intersections;
@@ -211,6 +236,17 @@ auto CutCellHelper<Order>::splitCurves(
       // auto end = crv.endpoint();
       rVec mid = crv.midpoint();
       auto id = Vec<int, 2>((mid - lo) / h);
+      // If the piece runs along a grid line or touches it, the midpoint may be
+      // rounded to the other side: take the knot farthest from the line.
+      for (int k = 0; k < DIM; ++k) {
+        const int row = std::lround((mid[k] - lo[k]) / h[k]);
+        const Real line = lo[k] + h[k] * row;
+        if (std::abs(mid[k] - line) > distTol() / 2) continue;
+        Real offset = 0;
+        for (const auto &p : crv.getKnotPoints())
+          if (std::abs(p[k] - line) > std::abs(offset)) offset = p[k] - line;
+        if (std::abs(offset) > distTol()) id[k] = offset > 0 ? row : row - 1;
+      }
       // auto i0 = id[0];
       // auto i1 = id[1];
       gridCurves[id[0]][id[1]].emplace_back(crv);
@@ -368,56 +404,50 @@ auto CutCellHelper<Order>::fillInner(
       while (!queue.empty()) dfsMark(CellType(tag));
     }
   }
-  // If the two sides of a thin filament have changed places by the numerical
-  // error, pasting gives the cell without a slit instead of the filament. Then
-  // the center and the corners are outside, unlike those of a nearly full cell.
-  vector<iVec> nearlyFull;
-  vector<rVec> queries;
+  // The area obtained by pasting is correct up to the area of the whole cell:
+  // a hole lacks the border of the cell, and if the two sides of a thin filament
+  // or gap have changed places by the numerical error, a whole cell is added or
+  // lost. Where the area is close to that of no cell or of a whole cell, decide
+  // by some points of the cell, no two of which have a common coordinate.
+  constexpr int numSamples = 9;
+  vector<iVec> doubtful;
+  vector<rVec> samples;
   loop_box_2(box, i0, i1) {
-    if (gridSRS[i0][i1] != nullptr &&
-        gridSRS[i0][i1]->area() > 0.9 * h[0] * h[1]) {
-      nearlyFull.push_back(iVec{i0, i1});
-      for (const auto &shift : {rVec{0.5, 0.5}, rVec{0, 0}, rVec{1, 0},
-                                rVec{1, 1}, rVec{0, 1}})
-        queries.push_back(lo + h * (shift + iVec{i0, i1}));
-    }
+    if (tags[i0][i1] != CellType::BOUNDARY) continue;
+    const Real share = gridSRS[i0][i1] == nullptr
+                           ? 0
+                           : gridSRS[i0][i1]->area() / (h[0] * h[1]);
+    if (std::abs(share) > 0.1 && share < 0.9) continue;
+    doubtful.push_back(iVec{i0, i1});
+    for (int k = 0; k < numSamples; ++k)
+      samples.push_back(lo + h * (iVec{i0, i1} +
+                                  rVec{k + 0.5, k * 4 % numSamples + 0.5} /
+                                      Real(numSamples)));
   }
   const auto located = PointsLocater(tol).operator()(
-      srs.getOrientedJordanCurvesRef(), queries, bounded);
-  for (std::size_t i = 0; i < nearlyFull.size(); ++i) {
-    const auto first = located.begin() + 5 * i;
-    if (std::count(first, first + 5, CellType::OUTER) == 5)
-      gridSRS[nearlyFull[i][0]][nearlyFull[i][1]] = nullptr;
+      srs.getOrientedJordanCurvesRef(), samples, bounded);
+  vector<vector<int>> mostlyInner(N0, vector<int>(N1, false));
+  for (std::size_t i = 0; i < doubtful.size(); ++i) {
+    const auto first = located.begin() + numSamples * i;
+    mostlyInner[doubtful[i][0]][doubtful[i][1]] =
+        2 * std::count(first, first + numSamples, CellType::INNER) > numSamples;
   }
   loop_box_2(box, i0, i1) {
-    if (tags[i0][i1] == CellType::BOUNDARY && gridSRS[i0][i1] == nullptr) {
-      rVec mid = lo + h * iVec{i0, i1} + h * 0.5;
-      int tag = PointsLocater(tol).operator()(srs.getOrientedJordanCurvesRef(),
-                                              {mid}, bounded)[0];
-      if (tag == CellType::INNER) {
-        tags[i0][i1] = CellType::BOUNDINNER;
-      } else if (tag == CellType::OUTER) {
-        tags[i0][i1] = CellType::BOUNDOUTER;
-      } else {
-        // may be result of makeMonotonic(to)::translate(), have to enlarge
-        // distTol.
-        throw std::runtime_error("Boundary cell must be inner or outer.");
-      }
+    if (tags[i0][i1] != CellType::BOUNDARY) continue;
+    const bool inner = mostlyInner[i0][i1];
+    if (gridSRS[i0][i1] != nullptr) {
+      const Real share = gridSRS[i0][i1]->area() / (h[0] * h[1]);
+      if ((share >= 0 && share <= 0.1 && inner) || (share >= 0.9 && !inner))
+        gridSRS[i0][i1] = nullptr;
     }
+    if (gridSRS[i0][i1] == nullptr)
+      tags[i0][i1] = inner ? CellType::BOUNDINNER : CellType::BOUNDOUTER;
     auto localLo = lo + h * iVec{i0, i1};
     auto localHi = localLo + h;
     Curve<2, Order> rect = createRect<Order>(localLo, localHi);
     if (gridSRS[i0][i1] != nullptr) {
-      auto vol = gridSRS[i0][i1]->area();
-      bool addRect = vol < -1e-8;
-      // a tiny area, or a negative one too small to be decided by its sign
-      if (std::abs(vol) < distTol() || (vol < 0 && !addRect)) {
-        rVec mid = lo + h * iVec{i0, i1} + h * 0.5;
-        int tag = PointsLocater(tol).operator()(
-            srs.getOrientedJordanCurvesRef(), {mid}, bounded)[0];
-        addRect = (tag == CellType::INNER);
-      }
-      if (addRect) {
+      const Real share = gridSRS[i0][i1]->area() / (h[0] * h[1]);
+      if (share < -0.1 || (share < 0 && inner)) {
         auto vecCrv = gridSRS[i0][i1]->getBoundaryCycles();
         vecCrv.push_back(rect);
         gridSRS[i0][i1] = std::make_shared<YinSet<2, Order>>(

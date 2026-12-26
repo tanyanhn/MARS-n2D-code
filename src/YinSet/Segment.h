@@ -160,6 +160,7 @@ inline Segment<2>::intsType intersect(const Segment<2> &thisSeg,
   b = p3 - p1;
   Real det = cross(A[0], A[1]);
   Real sc = norm(A[0]);
+  Real sc1 = norm(A[1]);
 
   if (std::abs(det / sc) < tol) {  // parallel segments
     Real r = cross(A[0], b) / sc;
@@ -173,8 +174,8 @@ inline Segment<2>::intsType intersect(const Segment<2> &thisSeg,
   x[0] = cross(b, A[1]) / det;
   x[1] = cross(A[0], b) / det;
 
-  if (x[0] > -tol / sc && x[0] < 1 + tol / sc && x[1] > -tol / sc &&
-      x[1] < 1 + tol / sc) {
+  if (x[0] > -tol / sc && x[0] < 1 + tol / sc && x[1] > -tol / sc1 &&
+      x[1] < 1 + tol / sc1) {
     pOut1 = p1 + (p2 - p1) * x[0];
     return Segment<2>::intsType::One;
   }

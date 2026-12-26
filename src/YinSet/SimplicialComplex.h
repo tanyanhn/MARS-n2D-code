@@ -115,6 +115,7 @@ class SimplicialComplex {
   SimplicialComplex(const SimplicialComplex& rhs) { *this = rhs; }
 
   SimplicialComplex& operator=(const SimplicialComplex& rhs) {
+    if (this == &rhs) return *this;
     simplexes.clear();
     mVertex2Simplex.clear();
     for (auto& sims : rhs.simplexes) {

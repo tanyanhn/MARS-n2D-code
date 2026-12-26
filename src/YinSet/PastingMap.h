@@ -129,6 +129,7 @@ void PastingMap<Order, Num, Selector>::addCellEdge(T_Crv&& newEdgeIn, Num start,
     for (auto id : iter->second) {
       if (reverseCrv.equal(allCrvs[id], tol)) {
         necessaryEdge.erase(id);
+        endPoints.erase(id);
         iter->second.erase(id);
         if (iter->second.empty()) cellGraph.erase(iter);
         return;
@@ -177,9 +178,12 @@ void PastingMap<Order, Num, Selector>::addCellEdge(T_Crv&& newEdgeIn, Num start,
         newEdge.concat(createLineSegment<Order>(newEdge.endpoint(),
                                          allCrvs[contactId].startpoint()));
         newEdge.concat(allCrvs[contactId]);
-        cellGraph[rhsStart].erase(contactId);
+        end = rhsEnd;
+        auto contact = cellGraph.find(rhsStart);
+        contact->second.erase(contactId);
+        if (contact->second.empty()) cellGraph.erase(contact);
         necessaryEdge.erase(contactId);
-        end = endPoints[contactId].second;
+        endPoints.erase(contactId);
       }
     }
   }

@@ -151,16 +151,22 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
     return yPoly(bisectMonotonic(xPoly, x, c.len));
   };
   // Two pieces have a common point at the abscissa x. They do not cross, so
-  // their order next to the point is the same as that further away.
+  // their order next to the point is the same as that further away. They may
+  // touch again: take the largest difference of some abscissas.
   auto above = [&height](const Closest &a, const Closest &b, localReal x) {
     const int side = a.side != 0 ? a.side : b.side;
     if (a.side * b.side < 0) return localReal(0);
     const localReal right = std::min(a.hi, b.hi) - x;
     const localReal left = x - std::max(a.lo, b.lo);
-    const localReal x1 = side > 0 || (side == 0 && right > left)
-                             ? x + right / 2
-                             : x - left / 2;
-    return height(a, x1) - height(b, x1);
+    const localReal range =
+        side > 0 || (side == 0 && right > left) ? right : -left;
+    localReal res = 0;
+    for (localReal ratio : {0.5L, 0.25L, 0.75L}) {
+      const localReal x1 = x + range * ratio;
+      const localReal diff = height(a, x1) - height(b, x1);
+      if (std::abs(diff) > std::abs(res)) res = diff;
+    }
+    return res;
   };
 
   // the candidates of closest_points refer to these pieces
@@ -247,9 +253,9 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
           brk = solve(monotonicKnotsDist[i] / 2,
                       ScalarRootAuditInitialSource::SegmentMidpoint, 0);
           const localReal len = monotonicKnotsDist[i];
-          auto onPiece = [&] { return brk >= -tol && brk <= len + tol; };
+          auto onPiece = [&] { return brk >= 0 && brk <= len; };
           if (!onPiece())  // or not finite
-            brk = brk > len + tol
+            brk = brk > len
                       ? solve(len - tol,
                               ScalarRootAuditInitialSource::UpperToleranceOffset,
                               1)
@@ -259,10 +265,6 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
           // Newton's method may fail to converge, but the piece has a root.
           if (!onPiece() || std::abs(xPoly(brk) - x) > distTol() / 4)
             brk = bisectMonotonic(xPoly, x, len);
-          if (brk < tol)
-            brk = 0;
-          else if (brk > len - tol)
-            brk = len;
         }
         auto y = poly(brk)[iy];
         cur.dist = norm(y - q[iy]);
