@@ -136,7 +136,7 @@ TEST_CASE("Disk 5 part interface.", "[InterfaceGraph][Disk][CutCell][5]") {
     rVec h = (hi - lo) / N;
     auto yinSets = disk.approxYinSet();
 
-    for (int i = 1; i < yinSets.size(); ++i) {
+    for (int i = 0; i < yinSets.size(); ++i) {
       auto [res, boundary, tags] = yinSets[i].cutCell(box, range, addInner);
       if (output) {
         string fileName = to_string(Order) + name + to_string(N) + "_" +

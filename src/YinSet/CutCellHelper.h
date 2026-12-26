@@ -83,15 +83,19 @@ OPTNONE_FUNC
           std::swap(p0, p1);
           swapped = true;
         }
-        int startRow = std::ceil((p0 - lo - tol) / h);
-        int endRow = std::floor((p1 - lo + tol) / h);
-        if (std::fabs(p0 - (lo + h * startRow)) <= tol) {
+        // An end may miss the line by the rounding error of double. If tol is
+        // smaller than that, the root below may be rounded to the end and lost.
+        const localReal endTol = std::max<localReal>(
+            tol, 2e-16L * std::max({localReal(1), std::abs(p0), std::abs(p1)}));
+        int startRow = std::ceil((p0 - lo - endTol) / h);
+        int endRow = std::floor((p1 - lo + endTol) / h);
+        if (std::fabs(p0 - (lo + h * startRow)) <= endTol) {
           auto value = knotStart + (!swapped ? 0 : knotsDist);
           intersectionsForCurve.insert(value);
           // auto p = xPoly(value);
           ++startRow;
         }
-        if (std::fabs(p1 - (lo + h * endRow)) <= tol) {
+        if (std::fabs(p1 - (lo + h * endRow)) <= endTol) {
           auto value = knotStart + (!swapped ? knotsDist : 0);
           intersectionsForCurve.insert(value);
           // auto p = xPoly(value);
@@ -363,6 +367,27 @@ auto CutCellHelper<Order>::fillInner(
                                               {mid}, bounded)[0];
       while (!queue.empty()) dfsMark(CellType(tag));
     }
+  }
+  // If the two sides of a thin filament have changed places by the numerical
+  // error, pasting gives the cell without a slit instead of the filament. Then
+  // the center and the corners are outside, unlike those of a nearly full cell.
+  vector<iVec> nearlyFull;
+  vector<rVec> queries;
+  loop_box_2(box, i0, i1) {
+    if (gridSRS[i0][i1] != nullptr &&
+        gridSRS[i0][i1]->area() > 0.9 * h[0] * h[1]) {
+      nearlyFull.push_back(iVec{i0, i1});
+      for (const auto &shift : {rVec{0.5, 0.5}, rVec{0, 0}, rVec{1, 0},
+                                rVec{1, 1}, rVec{0, 1}})
+        queries.push_back(lo + h * (shift + iVec{i0, i1}));
+    }
+  }
+  const auto located = PointsLocater(tol).operator()(
+      srs.getOrientedJordanCurvesRef(), queries, bounded);
+  for (std::size_t i = 0; i < nearlyFull.size(); ++i) {
+    const auto first = located.begin() + 5 * i;
+    if (std::count(first, first + 5, CellType::OUTER) == 5)
+      gridSRS[nearlyFull[i][0]][nearlyFull[i][1]] = nullptr;
   }
   loop_box_2(box, i0, i1) {
     if (tags[i0][i1] == CellType::BOUNDARY && gridSRS[i0][i1] == nullptr) {

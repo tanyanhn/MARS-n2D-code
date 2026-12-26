@@ -97,7 +97,8 @@ void YinSet<2, Order>::buildHasse(Real tol) {
   std::vector<int> numAnc(numCurves);  // number of ancestors
   std::vector<int> parent(numCurves);
   for (int i = 0; i < numCurves; ++i) {
-    numAnc[i] = (int)(std::count(&mat(0, i), &mat(0, i + 1), 1));
+    const int *col = &mat(0, i);
+    numAnc[i] = (int)(std::count(col, col + numCurves, 1));
     if (numAnc[i] == 0) {
       parent[i] = numCurves;
       diagram[numCurves].depth = (boundedness[i]) ? (-1) : (0);

@@ -132,19 +132,45 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
     localReal dist = std::numeric_limits<localReal>::max();
     bool inside = false;  // location of the query told by this curve piece
     // If the point is an end of the piece, the piece leaves it to the left (-1)
-    // or to the right (1) and rises by slope per unit length; otherwise 0.
+    // or to the right (1); otherwise 0.
     int side = 0;
-    localReal slope = 0;
+    const Polynomial<Order, rVec> *poly = nullptr;  // the piece, its length
+    localReal len = 0;                              // and its range of x
+    localReal lo = 0;
+    localReal hi = 0;
   };
   std::vector<Closest> closest_points(queries.size());
   const int ix = 0;
   const int iy = 1;
   // VecCompare<localReal, 2> vcmp(tol);
 
+  // The height of a piece at the abscissa x.
+  auto height = [](const Closest &c, localReal x) {
+    Polynomial<Order, localReal> xPoly(getComp(*c.poly, ix));
+    Polynomial<Order, localReal> yPoly(getComp(*c.poly, iy));
+    return yPoly(bisectMonotonic(xPoly, x, c.len));
+  };
+  // Two pieces have a common point at the abscissa x. They do not cross, so
+  // their order next to the point is the same as that further away.
+  auto above = [&height](const Closest &a, const Closest &b, localReal x) {
+    const int side = a.side != 0 ? a.side : b.side;
+    if (a.side * b.side < 0) return localReal(0);
+    const localReal right = std::min(a.hi, b.hi) - x;
+    const localReal left = x - std::max(a.lo, b.lo);
+    const localReal x1 = side > 0 || (side == 0 && right > left)
+                             ? x + right / 2
+                             : x - left / 2;
+    return height(a, x1) - height(b, x1);
+  };
+
+  // the candidates of closest_points refer to these pieces
+  std::vector<decltype(ys[0].makeMonotonic(0))> monotonic;
+  monotonic.reserve(ys.size());
+  for (const auto &crv : ys) monotonic.push_back(crv.makeMonotonic(0));
+
   for (int curveIndex = 0; curveIndex < ys.size(); ++curveIndex) {
-    const auto &crv = ys[curveIndex];
-    auto [monotonicCurve, monotonicKnotsDist] = crv.makeMonotonic(0);
-    auto &polys = monotonicCurve.getPolys();
+    const auto &[monotonicCurve, monotonicKnotsDist] = monotonic[curveIndex];
+    const auto &polys = monotonicCurve.getPolys();
     // auto &knots = monotonicCurve.getKnots();
     for (int i = 0; i < polys.size(); ++i) {
       auto &poly = polys[i];
@@ -173,13 +199,15 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
           continue;
 
         Closest cur;
+        cur.poly = &poly;
+        cur.len = monotonicKnotsDist[i];
+        cur.lo = p0[ix];
+        cur.hi = p1[ix];
         localReal brk = -1;
         if (x <= p0[ix] + tol || x >= p1[ix] - tol) {
           // An end of the piece, possibly a multiple root: no need to solve.
           cur.side = x <= p0[ix] + tol ? 1 : -1;
           brk = (cur.side == 1) == leftward ? monotonicKnotsDist[i] : 0;
-          cur.slope = (brk == 0 ? 1 : -1) * yPoly.der()(brk) /
-                      std::abs(xPoly.der()(brk));
         } else {
           const std::uint64_t auditCandidateId =
               scalarRootAuditObserver() == nullptr
@@ -241,11 +269,9 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
         // the Yin set lies to the left of its boundary
         cur.inside = leftward == (y > q[iy]);
         bool closer = cur.dist < pre.dist;
-        // Two pieces meet above or below q. If both leave the common point to
-        // the same side, the one turning towards q is closer.
-        if (norm(cur.dist - pre.dist) < tol)
-          closer = cur.side * pre.side > 0 &&
-                   (cur.slope - pre.slope) * (y - q[iy]) < 0;
+        // Two pieces meet above or below q: take the one on the side of q.
+        if (norm(cur.dist - pre.dist) < tol && pre.poly != nullptr)
+          closer = above(cur, pre, x) * (y - q[iy]) < 0;
         if (closer) pre = cur;
       }
     }

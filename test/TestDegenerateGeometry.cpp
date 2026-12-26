@@ -104,6 +104,40 @@ TEST_CASE("Locate a point above or below a vertex of the boundary.",
   }
 }
 
+TEST_CASE("Locate a point above or below a contact of two curves.",
+          "[Regression][Locate]") {
+  const Real c = GENERATE(0.5, -0.5);
+  const bool cutLower = GENERATE(false, true);
+  const bool cutUpper = GENERATE(false, true);
+  const bool swapped = GENERATE(false, true);
+  // graph of y = 0.7 x + a x^2 from x0 to x1
+  auto arc = [](Real a, Real x0, Real x1) {
+    const Real d = x1 - x0;
+    Polynomial<4, Point> poly;
+    poly[0] = Point{x0, 0.7 * x0 + a * x0 * x0};
+    poly[1] = Point{d, 0.7 * d + 2 * a * x0 * d};
+    poly[2] = Point{0, a * d * d};
+    poly[3] = Point{0, 0};
+    return Curve<2, 4>(vector<Real>{0, 1}, vector<Polynomial<4, Point>>{poly});
+  };
+  auto graph = [&arc](Real a, Real x0, Real x1, bool cut) {
+    if (!cut) return arc(a, x0, x1);
+    auto res = arc(a, x0, 0);
+    res.concat(arc(a, 0, x1));
+    return res;
+  };
+  // Two curves are tangent at the origin, which is a knot or not.
+  auto lower = graph(-1, 1, -1, cutLower);
+  lower.concat(polyline<4>({{-1, -1.7}, {-1, -3}, {1, -3}, {1, -0.3}}));
+  auto upper = graph(c, -1, 1, cutUpper);
+  upper.concat(
+      polyline<4>({{1, 0.7 + c}, {1, 3}, {-1, 3}, {-1, -0.7 + c}}));
+  vector<OrientedJordanCurve<2, 4>> loops{lower, upper};
+  if (swapped) std::swap(loops[0], loops[1]);
+  REQUIRE(PointsLocater(1e-10)(loops, {{0, 0.5}, {0, -0.5}, {0, 0}}, true) ==
+          vector<int>{1, 1, 0});
+}
+
 TEST_CASE("Adaptive spacing outside of the curvature range.",
           "[Regression][Curvature]") {
   auto hl = Marsn2D::HLGeneratorFactory::create(0.1, 5, 10, 0.1,
@@ -304,6 +338,72 @@ TEST_CASE("Hasse diagram of two curves touching at a point.",
   auto yinset = makeYinSet<4>({outer, hole}, 1e-10);
   REQUIRE(yinset.getBettiNumber(0) == 1);
   REQUIRE(yinset.getBettiNumber(1) == 1);
+}
+
+TEST_CASE("Hasse diagram of a curve next to a cusp.", "[Regression][Hasse]") {
+  // The cusp at the origin is formed by y = -x^2 and y = x^2. The middle of
+  // the first piece of the second curve is right above it.
+  auto arc = [](Point p0, Point p1, Point p2) {
+    Polynomial<4, Point> poly;
+    poly[0] = p0;
+    poly[1] = p1;
+    poly[2] = p2;
+    poly[3] = Point{0, 0};
+    return Curve<2, 4>(vector<Real>{0, 1}, vector<Polynomial<4, Point>>{poly});
+  };
+  auto curve = arc({0, 0}, {1, 0}, {0, -1});
+  curve.concat(polyline<4>({{1, -1},
+                            {2, -1},
+                            {2, 2},
+                            {-1, 2},
+                            {-1, 1.5},
+                            {1, 1.5},
+                            {1, 1}}));
+  curve.concat(arc({1, 1}, {-1, -2}, {0, 1}));
+  auto yinset =
+      makeYinSet<4>({curve, createRect<4>({-.125, .5}, {.125, .75})}, 1e-10);
+  REQUIRE(yinset.getBettiNumber(0) == 2);
+  REQUIRE(yinset.getBettiNumber(1) == 0);
+}
+
+TEST_CASE("Cut cells by a polygon with vertices next to grid lines.",
+          "[Regression][CutCell]") {
+  RootParameters parameters;
+  newtonTol(GENERATE(2e-20, 2e-16));
+  // Each vertex misses the grid lines by some rounding errors of double.
+  auto yinset = makeYinSet<4>(
+      {polyline<4>({{0.87499999999999989, 0.13059894162760305},
+                    {0.62219348528917107, 0.75},
+                    {0.12499999999999996, 0.75},
+                    {0.33570805907688367, 0.37499999999999994},
+                    {0.87499999999999989, 0.13059894162760305}})},
+      1e-12);
+  REQUIRE(std::abs(cutArea(yinset, 8) - yinset.area()) < 1e-11);
+}
+
+TEST_CASE("Cut cells by a filament whose sides have changed places.",
+          "[Regression][CutCell]") {
+  const Real width = GENERATE(1e-9, 1e-7, 1e-5);
+  const Real x = 0.32, d = 1e-3, e = width / 2;
+  // The sides are in the wrong order for 0.36 < y < 0.52, hence throughout the
+  // cell (2, 3).
+  auto yinset = makeYinSet<4>({polyline<4>({{x, 0.06},
+                                            {x + d, 0.1},
+                                            {x + d, 0.3},
+                                            {x - e, 0.36},
+                                            {x - e, 0.52},
+                                            {x + d, 0.6},
+                                            {x + d, 0.9},
+                                            {x, 0.94},
+                                            {x - d, 0.9},
+                                            {x - d, 0.6},
+                                            {x + e, 0.52},
+                                            {x + e, 0.36},
+                                            {x - d, 0.3},
+                                            {x - d, 0.1},
+                                            {x, 0.06}})},
+                              1e-12);
+  REQUIRE(std::abs(cutArea(yinset, 8) - yinset.area()) < width);
 }
 
 TEST_CASE("Cut cells by a curve with a nonzero first knot.",
