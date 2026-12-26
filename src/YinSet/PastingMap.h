@@ -57,6 +57,16 @@ class PastingMap {
   void addVertex(const rVec& newVertex) { graph.insert({newVertex, {}}); }
 
  protected:
+  // Whether the curves are the same up to tol. Curve::equal compares only some
+  // points; the area between the curves tells whether they differ elsewhere.
+  bool coincide(const Crv& lhs, const Crv& rhs) const {
+    if (!lhs.equal(rhs, tol)) return false;
+    Crv loop = lhs;
+    loop.concat(rhs.reverse());
+    return std::abs(area(loop, tol * 2)) <=
+           tol * 4 * (arclength(lhs) + arclength(rhs));
+  }
+
   using Iter = std::set<size_t>::const_iterator;
   void removeEdge(auto& outEdges, auto repo, Iter eit);
   Num tol;
@@ -114,7 +124,7 @@ void PastingMap<Order, Num, Selector>::addCellEdge(T_Crv&& newEdgeIn, Num start,
   auto iter = cellGraph.find(start);
   if (iter != cellGraph.end()) {
     for (auto id : iter->second) {
-      if (newEdge.equal(allCrvs[id], tol)) {
+      if (coincide(newEdge, allCrvs[id])) {
         if (necessary) {
           necessaryEdge.insert(id);
         }
@@ -127,7 +137,7 @@ void PastingMap<Order, Num, Selector>::addCellEdge(T_Crv&& newEdgeIn, Num start,
   iter = cellGraph.find(end);
   if (iter != cellGraph.end()) {
     for (auto id : iter->second) {
-      if (reverseCrv.equal(allCrvs[id], tol)) {
+      if (coincide(reverseCrv, allCrvs[id])) {
         necessaryEdge.erase(id);
         endPoints.erase(id);
         iter->second.erase(id);

@@ -51,11 +51,12 @@ struct CutCellHelper {
       const vector<vector<vector<Curve<2, Order>>>> &gridCurves,
       vector<vector<YinSetPtr>> &gridSRS, Real tol);
 
-  // Whether the points lie inside, by the winding number of the boundary around
-  // them. Unlike PointsLocater, which looks at the nearest segment only, the
-  // result does not change if the two sides of a thin filament or gap away from
-  // the point have changed places. A point on the boundary may be on any side.
-  static vector<bool> insideByWinding(
+  // The winding numbers of the curves around the points, plus 1 if the set they
+  // bound is unbounded: 1 inside and 0 outside. Unlike PointsLocater, which
+  // looks at the nearest segment only, the result does not change if the two
+  // sides of a thin filament or gap away from the point have changed places. A
+  // point on a curve may be on any side.
+  static vector<int> windingNumbers(
       const std::vector<OrientedJordanCurve<2, Order>> &orientedJordanCurves,
       const vector<rVec> &points, bool bounded);
 
@@ -271,6 +272,12 @@ auto CutCellHelper<Order>::splitCurves(
       }
       // auto i0 = id[0];
       // auto i1 = id[1];
+      // Otherwise intersections have been merged that are far from each other,
+      // and the area would be wrong by many cells.
+      for (const auto &p : crv.getKnotPoints())
+        for (int k = 0; k < DIM; ++k)
+          if (std::abs((p[k] - lo[k]) / h[k] - id[k] - 0.5) > 0.501)
+            throw std::runtime_error("A piece of the curve leaves its cell.");
       gridCurves[id[0]][id[1]].emplace_back(crv);
       // for (auto v : splitKnots) {
       //   auto p = crv(v);
@@ -448,7 +455,7 @@ auto CutCellHelper<Order>::pastCells(
 }
 
 template <int Order>
-vector<bool> CutCellHelper<Order>::insideByWinding(
+vector<int> CutCellHelper<Order>::windingNumbers(
     const std::vector<OrientedJordanCurve<2, Order>> &orientedJordanCurves,
     const vector<rVec> &points, bool bounded) {
   // points sorted by their first coordinate
@@ -487,9 +494,7 @@ vector<bool> CutCellHelper<Order>::insideByWinding(
       }
     }
   }
-  vector<bool> inside;
-  for (int w : winding) inside.push_back(w > 0);
-  return inside;
+  return winding;
 }
 
 template <int Order>
@@ -538,25 +543,31 @@ auto CutCellHelper<Order>::fillInner(
     if (tags[i0][i1] == CellType::UNKNOWN) {
       queue.push_back(iVec{i0, i1});
       rVec mid = lo + h * iVec{i0, i1} + h * 0.5;
-      const bool inner =
-          insideByWinding(srs.getOrientedJordanCurvesRef(), {mid}, bounded)[0];
+      const bool inner = windingNumbers(srs.getOrientedJordanCurvesRef(), {mid},
+                                        bounded)[0] > 0;
       while (!queue.empty())
         dfsMark(inner ? CellType::INNER : CellType::OUTER);
     }
   }
-  // The area obtained by pasting is correct up to the area of the whole cell:
-  // a hole lacks the border of the cell, and if the two sides of a thin filament
-  // or gap have changed places by the numerical error, a whole cell is added or
-  // lost. Where the area is close to that of no cell or of a whole cell, decide
-  // by some points of the cell, no two of which have a common coordinate.
+  // The loops obtained by pasting are correct up to the border of the cell: a
+  // hole lacks it, and if the two sides of a thin filament or gap have changed
+  // places by the numerical error, it is passed once too often or too rarely.
+  // At any point of the cell, the winding number of the boundary minus that of
+  // the loops is the number of borders to be added. Only a point between two
+  // sides that have changed places yields another number, so take the median
+  // over some points, no two of which have a common coordinate. The number can
+  // only differ from the obvious one if the area is close to that of no or a
+  // whole cell.
   constexpr int numSamples = 9;
+  auto shareOf = [&](int i0, int i1) -> Real {
+    return gridSRS[i0][i1] == nullptr ? 0
+                                      : gridSRS[i0][i1]->area() / (h[0] * h[1]);
+  };
   vector<iVec> doubtful;
   vector<rVec> samples;
   loop_box_2(box, i0, i1) {
     if (tags[i0][i1] != CellType::BOUNDARY) continue;
-    const Real share = gridSRS[i0][i1] == nullptr
-                           ? 0
-                           : gridSRS[i0][i1]->area() / (h[0] * h[1]);
+    const Real share = shareOf(i0, i1);
     if (std::abs(share) > 0.1 && share < 0.9) continue;
     doubtful.push_back(iVec{i0, i1});
     for (int k = 0; k < numSamples; ++k)
@@ -564,34 +575,44 @@ auto CutCellHelper<Order>::fillInner(
                                   rVec{k + 0.5, k * 4 % numSamples + 0.5} /
                                       Real(numSamples)));
   }
-  const auto located =
-      insideByWinding(srs.getOrientedJordanCurvesRef(), samples, bounded);
-  vector<vector<int>> mostlyInner(N0, vector<int>(N1, false));
+  const auto expected =
+      windingNumbers(srs.getOrientedJordanCurvesRef(), samples, bounded);
+  vector<vector<int>> missing(N0, vector<int>(N1, 0));
+  loop_box_2(box, i0, i1) {
+    if (tags[i0][i1] == CellType::BOUNDARY && shareOf(i0, i1) < -0.1)
+      missing[i0][i1] = 1;
+  }
   for (std::size_t i = 0; i < doubtful.size(); ++i) {
-    const auto first = located.begin() + numSamples * i;
-    mostlyInner[doubtful[i][0]][doubtful[i][1]] =
-        2 * std::count(first, first + numSamples, true) > numSamples;
+    const auto [i0, i1] = std::make_pair(doubtful[i][0], doubtful[i][1]);
+    const auto first = numSamples * i;
+    vector<int> diff(expected.begin() + first,
+                     expected.begin() + first + numSamples);
+    if (gridSRS[i0][i1] != nullptr) {
+      const auto pasted =
+          windingNumbers(gridSRS[i0][i1]->getBoundaryCycles(),
+                         vector<rVec>(samples.begin() + first,
+                                      samples.begin() + first + numSamples),
+                         true);
+      for (int k = 0; k < numSamples; ++k) diff[k] -= pasted[k];
+    }
+    std::nth_element(diff.begin(), diff.begin() + numSamples / 2, diff.end());
+    missing[i0][i1] = diff[numSamples / 2];
   }
   loop_box_2(box, i0, i1) {
     if (tags[i0][i1] != CellType::BOUNDARY) continue;
-    const bool inner = mostlyInner[i0][i1];
-    if (gridSRS[i0][i1] != nullptr) {
-      const Real share = gridSRS[i0][i1]->area() / (h[0] * h[1]);
-      if ((share >= 0 && share <= 0.1 && inner) || (share >= 0.9 && !inner))
-        gridSRS[i0][i1] = nullptr;
-    }
-    if (gridSRS[i0][i1] == nullptr)
-      tags[i0][i1] = inner ? CellType::BOUNDINNER : CellType::BOUNDOUTER;
-    auto localLo = lo + h * iVec{i0, i1};
-    auto localHi = localLo + h;
-    Curve<2, Order> rect = createRect<Order>(localLo, localHi);
-    if (gridSRS[i0][i1] != nullptr) {
-      const Real share = gridSRS[i0][i1]->area() / (h[0] * h[1]);
-      if (share < -0.1 || (share < 0 && inner)) {
+    const Real share = shareOf(i0, i1) + missing[i0][i1];
+    if (gridSRS[i0][i1] == nullptr || missing[i0][i1] != 0) {
+      if (share > 0 && share < 1) {
+        auto localLo = lo + h * iVec{i0, i1};
+        Curve<2, Order> rect = createRect<Order>(localLo, localLo + h);
         auto vecCrv = gridSRS[i0][i1]->getBoundaryCycles();
-        vecCrv.push_back(rect);
+        for (int k = 0; k < std::abs(missing[i0][i1]); ++k)
+          vecCrv.push_back(missing[i0][i1] > 0 ? rect : rect.reverse());
         gridSRS[i0][i1] = std::make_shared<YinSet<2, Order>>(
             SRS(std::move(vecCrv)), distTol());
+      } else {
+        gridSRS[i0][i1] = nullptr;
+        tags[i0][i1] = share >= 1 ? CellType::BOUNDINNER : CellType::BOUNDOUTER;
       }
     }
   }

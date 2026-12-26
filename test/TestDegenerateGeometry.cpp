@@ -569,6 +569,97 @@ TEST_CASE("Cut cells by a filament or gap about as thin as the tolerance.",
   REQUIRE(std::abs(cutArea(makeYinSet<4>(loops, distTol()), N) - exact) < 1e-7);
 }
 
+TEST_CASE("Cut cells by two parallel filaments or gaps.",
+          "[Regression][CutCell]") {
+  distTol(1e-12);
+  newtonTol(1e-15);
+  const bool gap = GENERATE(false, true);
+  const Real width = GENERATE(1e-6, 0.02, 0.06);
+  const int N = 8;
+  // Each band passes four of the nine points of the cell (3, 3) at which
+  // fillInner compares the winding numbers. The width is relative to the cell.
+  auto at = [&](Real c, Real x) {
+    return Point{(3 + x) / N, (3 + (c - x) / 2) / N};
+  };
+  vector<Curve<2, 4>> loops;
+  for (Real c : {10.5 / 9, 19.5 / 9}) {
+    const Real a = -0.7, b = 1.7, e = width * std::sqrt(5.0) / 2;
+    loops.push_back(polyline<4>({at(c - e, a), at(c - e, b), at(c + e, b),
+                                 at(c + e, a), at(c - e, a)}));
+  }
+  if (gap) {
+    for (auto& loop : loops) loop = loop.reverse();
+    loops.push_back(createRect<4>({0.01, 0.01}, {0.99, 0.99}));
+  }
+  Real exact = 0;
+  for (const auto& loop : loops) exact += area(loop);
+  REQUIRE(std::abs(cutArea(makeYinSet<4>(loops, distTol()), N) - exact) <
+          1e-11);
+}
+
+TEST_CASE("Cut cells by a zigzag between two points of a grid line.",
+          "[Regression][CutCell]") {
+  distTol(1e-10);
+  newtonTol(2e-16);
+  // The zigzag starts, ends and has its middle on y = 0.5, like the piece of
+  // the border of the cell between its ends.
+  vector<Point> pts{{0.46, 0.5}};
+  for (int k = 1; k <= 12; ++k)
+    pts.push_back({0.46 - 0.015 * k, k % 2     ? 0.53
+                                     : k == 12 ? 0.5
+                                               : 0.5 + 1e-11});
+  pts.insert(pts.end(), {{0.28, 0.45}, {0.46, 0.45}, {0.46, 0.5}});
+  auto yinset = makeYinSet<4>({polyline<4>(pts)}, distTol());
+  REQUIRE(std::abs(cutArea(yinset, 4) - yinset.area()) < 1e-9);
+}
+
+TEST_CASE("Cut cells by line segments with a vertex next to a grid line.",
+          "[Regression][CutCell]") {
+  distTol(1e-12);
+  newtonTol(1e-15);
+  // The sides cross the left and the right border of the cell (2, 2), and the
+  // tip is just below the upper one, next to the middle of the border between
+  // the crossings.
+  auto tent = polyline<2>(
+      {{0.375, 0.375}, {0.875, 0.375}, {0.625, 0.75 - 1e-13}, {0.375, 0.375}});
+  vector<Curve<2, 2>> loops{tent};
+  if (GENERATE(false, true))
+    loops = {createRect<2>({0.05, 0.05}, {0.95, 0.95}), tent.reverse()};
+  auto yinset = makeYinSet<2>(loops, distTol());
+  auto cells = std::get<0>(yinset.cutCell(
+      Box<2>(0, 3), Interval<2>{Point{0, 0}, Point{1, 1}}, true));
+  Real total = 0;
+  for (const auto& column : cells)
+    for (const auto& cell : column)
+      if (cell) total += cell->area();
+  REQUIRE(std::abs(total - yinset.area()) < 1e-11);
+}
+
+TEST_CASE("Cut cells by a curve with tiny parameters.",
+          "[Regression][CutCell]") {
+  distTol(1e-12);
+  newtonTol(2e-16);
+  const vector<Point> pts{{0.1875, 0.1875},
+                          {0.8125, 0.1875},
+                          {0.8125, 0.8125},
+                          {0.1875, 0.8125},
+                          {0.1875, 0.1875}};
+  auto square = [&pts](Real dt) {
+    Curve<2, 4> crv;
+    for (int i = 0; i < 4; ++i) {
+      Polynomial<4, Point> poly;
+      poly[0] = pts[i];
+      poly[1] = (pts[i + 1] - pts[i]) / dt;
+      poly[2] = poly[3] = Point{0, 0};
+      crv.concat(poly, dt);
+    }
+    return makeYinSet<4>({crv}, distTol());
+  };
+  REQUIRE(std::abs(cutArea(square(0.625), 8) - 0.390625) < 1e-12);
+  // The parameters of the intersections differ by less than distTol() / 2.
+  REQUIRE_THROWS_AS(cutArea(square(0x1p-46), 8), std::runtime_error);
+}
+
 TEST_CASE("Inner cells next to a gap whose sides have changed places.",
           "[Regression][CutCell]") {
   distTol(1e-12);
