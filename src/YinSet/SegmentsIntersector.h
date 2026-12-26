@@ -54,7 +54,10 @@ class SegmentsIntersector {
         if (seg1->parallel(*seg2, tol)) return false;
         Real k1 = seg1->slope();
         Real k2 = seg2->slope();
-        if (k1 == 0 || k2 == 0) return (k1 != 0);
+        // horizontal within tol, as in Segment::substitute
+        const bool h1 = std::abs(seg1->p[0][1] - seg1->p[1][1]) <= tol;
+        const bool h2 = std::abs(seg2->p[0][1] - seg2->p[1][1]) <= tol;
+        if (h1 || h2) return !h1;
         if (k1 * k2 < 0) return (k1 > 0);
         return (k1 < k2);
       }

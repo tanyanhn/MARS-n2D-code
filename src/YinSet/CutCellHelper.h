@@ -165,6 +165,10 @@ OPTNONE_FUNC
         if (std::floor((preEnd[k] - lo[k]) / h[k]) !=
             std::floor((xPoly[0] - lo[k]) / h[k]))
           nearKnots.insert(knotStart);
+        // The curve may turn away at a knot that is off the line by rounding.
+        const localReal offset = (xPoly[0] - lo[k]) / h[k];
+        if (std::abs(offset - std::round(offset)) * h[k] <= 1e-15)
+          nearKnots.insert(knotStart);
         preEnd[k] = xPoly(monotonicKnotsDist[i]);
         intersect(curveIndex, i, k, lo[k], xPoly, auxiliaryPoly, h[k],
                   knotStart, monotonicKnotsDist[i], intersectionsForCurve,

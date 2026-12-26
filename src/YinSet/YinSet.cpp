@@ -384,9 +384,11 @@ auto YinSet<2, Order>::cutCell(const Box<Dim> &box, const Interval<Dim> &range,
   //   CutCellHelper<Order>::pastCells(lo, h, box, gridCurves, ret, tol);
   // }
 
-  // fill inner cell rectangles.
+  // fill inner cell rectangles. Points are located with a tolerance not below
+  // the rounding error, by which adjacent pieces may differ at their knot.
+  const Real locateTol = std::max(newtonTol(), Real(1e-15));
   auto tags = CutCellHelper<Order>::fillInner(lo, h, box, *this, gridCurves,
-                                              ret, newtonTol(), addInner);
+                                              ret, locateTol, addInner);
 
   return {std::move(ret), std::move(gridCurves), std::move(tags)};
 }

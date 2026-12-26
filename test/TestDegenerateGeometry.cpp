@@ -705,6 +705,73 @@ TEST_CASE("Grid line with a residual close to the tolerance.",
   REQUIRE(std::abs(total - region.area()) < 1e-11);
 }
 
+TEST_CASE("Boolean operations with nearly horizontal edges.",
+          "[Regression][YinSet]") {
+  const Real tol = 1e-10;
+  const Real e = GENERATE(0., 1e-16, 1e-13);
+  auto make = [&](vector<Point> pts) {
+    pts.push_back(pts.front());
+    return makeYinSet<2>({fitCurve<2>(pts)}, tol);
+  };
+  auto a = make({{0, -e}, {1, 0}, {0, 1}});
+  auto b = make({{.5, 0}, {1.5, 1}, {.5, 1 - e}});
+  REQUIRE(std::abs(intersect(a, b, tol).area() - 0.0625) < 1e-9);
+  REQUIRE(std::abs(intersect(b, a, tol).area() - 0.0625) < 1e-9);
+  auto c = make({{0, 0}, {1, -e}, {1, 1}});
+  auto d = make({{.5, -.5}, {1.5, .5 + e}, {.5, .5 - e}});
+  REQUIRE(std::abs(intersect(c, d, tol).area() - 0.25) < 1e-9);
+}
+
+TEST_CASE("Cell centers above and below the knots of the boundary.",
+          "[Regression][CutCell]") {
+  RootParameters guard;
+  setScalarRootStrategy(ScalarRootStrategy::LegacyNewton);
+  distTol(1e-10);
+  newtonTol(GENERATE(1e-15, 2e-16, 2e-20));
+  // the knots have the same abscissae as the cell centers
+  vector<Point> pts{{0, 7},   {1, 7},   {2, 8},   {3, 8},  {3, 9},
+                    {2, 9},   {1, 9},   {0, 8},   {0, 7}};
+  for (auto& p : pts) p = Point{(p[0] + .5) / 10, p[1] / 10};
+  auto region = makeYinSet<4>({polyline<4>(pts)}, distTol());
+  REQUIRE(std::abs(cutArea(region, 10) - region.area()) < 1e-12);
+}
+
+TEST_CASE("Boundary that leaves a grid line at a node.",
+          "[Regression][CutCell]") {
+  RootParameters guard;
+  setScalarRootStrategy(ScalarRootStrategy::LegacyNewton);
+  distTol(1e-12);
+  newtonTol(GENERATE(1e-15, 2e-16, 2e-20));
+  // triangles with vertices at nodes, one curved edge and one along a line
+  for (int N : {10, 20})
+    for (int i : {2, 3, 4})
+      for (int j : {2, 3, 4})
+        for (int right : {0, 1})
+          for (Real u : {-0.1, -0.03, 0.05, 0.11})
+            for (Real w : {-0.07, 0.03, 0.1}) {
+              const Point a{i / (Real)N, j / (Real)N};
+              const Point b{(i + 1) / (Real)N, j / (Real)N};
+              const Point c{(i + right) / (Real)N, (j + 1) / (Real)N};
+              // Bezier control points at distances u and w from the chord
+              const Point d = b - a, n{-d[1], d[0]};
+              const Real len = norm(d);  // the end is off b by rounding
+              const Point p1 = a + d / 3 + n * u, p2 = a + d * 2 / 3 + n * w;
+              Polynomial<4, Point> poly;
+              poly[0] = a;
+              poly[1] = (p1 - a) * 3 / len;
+              poly[2] = (p2 - p1 * 2 + a) * 3 / (len * len);
+              poly[3] = (b - p2 * 3 + p1 * 3 - a) / (len * len * len);
+              Curve<2, 4> crv;
+              crv.concat(poly, len);
+              crv.concat(polyline<4>({b, c, a}));
+              auto region = makeYinSet<4>({crv}, distTol());
+              CAPTURE(N, i, j, right, u, w);
+              Real total = 0;
+              REQUIRE_NOTHROW(total = cutArea(region, N));
+              REQUIRE(std::abs(total - region.area()) < 1e-11);
+            }
+}
+
 TEST_CASE("Newton's method after a backtracking step.", "[Regression][Root]") {
   Polynomial<4, long double> poly;
   poly[0] = -0.37L;
