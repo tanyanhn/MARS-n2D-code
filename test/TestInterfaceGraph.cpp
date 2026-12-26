@@ -33,6 +33,7 @@ TEST_CASE("Disk 4 part interface.", "[InterfaceGraph][Disk][CutCell][4]") {
 
     for (int i = 0; i < yinSets.size(); ++i) {
       auto [res, boundary, tags] = yinSets[i].cutCell(box, range, addInner);
+      requireCellAreas(yinSets[i], res, tags, N);
       if (output) {
         string fileName = to_string(Order) + name + to_string(N) + "_" +
                           to_string(i + 1) + ".dat";
@@ -118,6 +119,7 @@ TEST_CASE("Disk 5 part interface.", "[InterfaceGraph][Disk][CutCell][5]") {
 
     for (int i = 0; i < yinSets.size(); ++i) {
       auto [res, boundary, tags] = yinSets[i].cutCell(box, range, addInner);
+      requireCellAreas(yinSets[i], res, tags, N);
       if (output) {
         string fileName = to_string(Order) + name + to_string(N) + "_" +
                           to_string(i + 1) + ".dat";
@@ -217,6 +219,7 @@ TEST_CASE("Ellipse single.", "[InterfaceGraph][Ellipse][CutCell][1]") {
     }
     Real areaError = std::abs(totalArea - exactArea) / (exactArea);
     std::cout << name + " areaError = " << areaError << '\n';
+    requireCellAreas(yinSets[0], res, tags, N);
     //=============================================
     // dump
     for (int i = 0; i < yinSets.size(); ++i) {
@@ -259,6 +262,7 @@ TEST_CASE("Ellipse single.", "[InterfaceGraph][Ellipse][CutCell][1]") {
     }
     Real areaError = std::abs(totalArea - exactArea) / (exactArea);
     std::cout << name + " areaError = " << areaError << '\n';
+    REQUIRE(areaError < distTol() / exactArea);
     //=============================================
     // dump
     for (int i = 0; i < yinSets.size(); ++i) {
@@ -323,6 +327,7 @@ TEST_CASE("Ellipse 3 part interface.",
 
     for (int i = 0; i < yinSets.size(); ++i) {
       auto [res, boundary, tags] = yinSets[i].cutCell(box, range, addInner);
+      requireCellAreas(yinSets[i], res, tags, N);
       if (output) {
         string fileName = to_string(Order) + name + to_string(N) + "_" +
                           to_string(i + 1) + ".dat";
@@ -408,6 +413,7 @@ TEST_CASE("Rose Curve.", "[InterfaceGraph][RoseCurve][CutCell][1]") {
 
     for (int i = 0; i < yinSets.size(); ++i) {
       auto [res, boundary, tags] = yinSets[i].cutCell(box, range, addInner);
+      requireCellAreas(yinSets[i], res, tags, N);
       if (output) {
         string fileName = to_string(Order) + name + to_string(N) + "_" +
                           to_string(i + 1) + ".dat";

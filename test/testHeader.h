@@ -40,6 +40,22 @@ struct Generator {
   static auto markSegment(Segment<DIM> seg, Real hL);
 };
 
+// Checks the total area of the cut cells of yinset in the unit square.
+template <int Order, class Cells, class Tags>
+void requireCellAreas(const YinSet<2, Order>& yinset, const Cells& cells,
+                      const Tags& tags, int N) {
+  Real total = 0;
+  for (int i = 0; i < N; ++i)
+    for (int j = 0; j < N; ++j)
+      if (tags[i][j] == 1 || tags[i][j] == 2)
+        total += 1.0 / N / N;
+      else if (cells[i][j])
+        total += cells[i][j]->area();
+  // the area of an unbounded phase is minus the area of its complement
+  const Real exact = yinset.area() + (yinset.isBounded() ? 0 : 1);
+  REQUIRE(std::abs(total - exact) < distTol());
+}
+
 const Generator generator;
 VecCompare<Real, 2> Generator::vCmp(distTol());
 

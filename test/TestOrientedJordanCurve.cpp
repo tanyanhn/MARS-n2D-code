@@ -263,6 +263,7 @@ void TestOrientedJordanCurve::doTest(int num) {
                     "/test/data/testOrientedJordanCurve-" +
                     std::to_string(num) + ".input");
   std::ifstream input(input_name);
+  CPPUNIT_ASSERT_MESSAGE("cannot open " + input_name, input.good());
   std::vector<string> testcase(3);
   for (int i = 0; i != 3; i++) {
     getline(input, testcase[i]);

@@ -29,7 +29,7 @@ vector<Segment<2>> TestSegmentsIntersector::readInputFile(
     const string &filename, Real &tol) {
   std::cout << "filename: \n" << filename;
   ifstream input(filename);
-  assert(input);
+  CPPUNIT_ASSERT_MESSAGE("cannot open " + filename, input.good());
   input >> tol;
   input.ignore(999, '\n');  // or else the first getline returns nothing
 
@@ -49,7 +49,7 @@ vector<Segment<2>> TestSegmentsIntersector::readInputFile(
 SegmentsIntersector::ResultType TestSegmentsIntersector::readAnswerFile(
     const string &filename) {
   ifstream input(filename);
-  assert(input);
+  CPPUNIT_ASSERT_MESSAGE("cannot open " + filename, input.good());
 
   SegmentsIntersector::ResultType r;
   string buf;

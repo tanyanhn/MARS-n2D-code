@@ -3,7 +3,10 @@
 #include <sstream>
 
 #include "InterfaceTracking/ComputeError.h"
+#include "InterfaceTracking/ERK.h"
+#include "InterfaceTracking/VectorFactory.h"
 #include "Marsn2D/HLGeneratorFactory.h"
+#include "Marsn2D/MARSn2D.h"
 #include "YinSet/CutCellHelper.h"
 #include "YinSet/PastingMap.h"
 #include "YinSet/PointsLocater.h"
@@ -720,6 +723,16 @@ TEST_CASE("Boolean operations with nearly horizontal edges.",
   auto c = make({{0, 0}, {1, -e}, {1, 1}});
   auto d = make({{.5, -.5}, {1.5, .5 + e}, {.5, .5 - e}});
   REQUIRE(std::abs(intersect(c, d, tol).area() - 0.25) < 1e-9);
+  // the points are located wrongly if they are compared by the exact slope
+  auto f = make({{0.49999999999999989, 1.0000000000000999},
+                 {1, -1e-16},
+                 {0.625, 1}});
+  auto g = make({{0, -1e-16},
+                 {0.5, 0.125},
+                 {0.9999999999999, 1},
+                 {0, 0.99999999999999989}});
+  REQUIRE(std::abs(intersect(f, g, tol).area() - 0.0423742138365) < 1e-9);
+  REQUIRE(std::abs(intersect(g, f, tol).area() - 0.0423742138365) < 1e-9);
 }
 
 TEST_CASE("Cell centers above and below the knots of the boundary.",
@@ -861,4 +874,102 @@ TEST_CASE("Zero-length range and self concatenation.", "[Regression][Curve]") {
   crv.concat(crv);
   REQUIRE(crv.getPolys().size() == 4);
   REQUIRE(crv.getKnots().back() == 6);
+}
+
+TEST_CASE("Boundary next to a grid node with a small distance tolerance.",
+          "[Regression][CutCell]") {
+  struct DistTol {
+    Real old = distTol();
+    ~DistTol() { distTol(old); }
+  } restore;
+  RootParameters guard;
+  setScalarRootStrategy(ScalarRootStrategy::LegacyNewton);
+  newtonMaxIter(20);
+  distTol(1e-14);
+  newtonTol(GENERATE(2e-16, 2e-20));
+  // Vertices of a triangle and the distances u, w of the Bezier control points
+  // of the edge that starts there from its chord. A vertex is off a grid line
+  // by rounding, so a piece starts with a tiny part of the previous edge.
+  struct Knot {
+    Point p;
+    Real u, w;
+  };
+  const vector<Knot> triangles[] = {
+      {{{0.4, 0.6}, 0, 0},
+       {{0.6, 0.39999999999999974}, 0, 0},
+       {{0.59, 0.5}, 0, 0}},
+      {{{0.6, 0.6}, 0, 0},
+       {{0.5, 0.5}, 0, 0},
+       {{0.6, 0.39999999999999974}, 0.0183363, 0.00207138}}};
+  const auto& knots = triangles[GENERATE(0, 1)];
+  Curve<2, 4> crv;
+  for (int i = 0; i < 3; ++i) {
+    const Point a = knots[i].p, b = knots[(i + 1) % 3].p;
+    const Point d = b - a, n{-d[1], d[0]};
+    const Real len = norm(d);
+    const Point p1 = a + d / 3 + n * knots[i].u;
+    const Point p2 = a + d * 2 / 3 + n * knots[i].w;
+    Polynomial<4, Point> poly;
+    poly[0] = a;
+    poly[1] = (p1 - a) * 3 / len;
+    poly[2] = (p2 - p1 * 2 + a) * 3 / (len * len);
+    poly[3] = (b - p2 * 3 + p1 * 3 - a) / (len * len * len);
+    crv.concat(poly, len);
+  }
+  auto region = makeYinSet<4>({crv}, distTol());
+  REQUIRE(region.area() > 0.008);
+  REQUIRE(std::abs(cutArea(region, 5) - region.area()) < 1e-12);
+}
+
+TEST_CASE("Area of a small curve with a gap far from the origin.",
+          "[Regression][Curve]") {
+  // The error is the gap times the size of the curve, not the coordinates.
+  const Real gap = 1e-11, size = 1. / 64;
+  for (Real width : {size / 2, size * 2}) {
+    const Point a{0.75, 0.75}, b = a + Point{width, 0},
+                c = a + Point{width, size}, d = a + Point{0, size};
+    auto crv = polyline<4>({a, b, c});
+    crv.concat(polyline<4>({c + Point{gap, gap}, d, a}).getPolys()[0], width);
+    crv.concat(polyline<4>({d, a}).getPolys()[0], size);
+    REQUIRE(std::abs(area(crv, 1e-10) - width * size) < 1e-12);
+  }
+}
+
+TEST_CASE("Closed edge smaller than the lower bound of the chords.",
+          "[Regression][InterfaceGraph]") {
+  struct Translation : VectorFunction<2> {
+    const rVec operator()(const rVec&, Real) const override {
+      return rVec{1, 0};
+    }
+    void operator()(const Array&, Real, Array& out) const override {
+      out.row(0).setOnes();
+      out.row(1).setZero();
+    }
+  };
+  distTol(1e-12);
+  newtonTol(1e-15);
+  // The disk of radius 0.02 moves from x = 0.2 to x = 0.7.
+  auto track = [](Real hL) {
+    auto disk = InterfaceGraphFactory::createDiskGraph<4>(
+        Point{0.2, 0.5}, Point{0.02, 0.02}, 0.004, {});
+    MARSn2D<4, VectorFunction>::PlotConfig plot;
+    plot.opStride = 1;
+    MARSn2D<4, VectorFunction> mars(
+        std::make_shared<ERK<2, RK::ClassicRK4, VectorFunction>>(), hL, 0.1,
+        {}, true);
+    mars.trackInterface(Translation(), disk, 0, 0.1, 0.5, plot);
+    const Curve<2, 4> circle = disk.approxYinSet()[0].getBoundaryCycles()[0];
+    return boundingBox(circle);
+  };
+  REQUIRE(std::abs(track(0.01).lo()[0] - 0.68) < 1e-3);
+#ifdef NDEBUG  // otherwise the check of the marks ends the program
+  // two coincident marks remain, which do not determine a curve
+  REQUIRE_THROWS_AS(track(0.5), std::runtime_error);
+#endif
+}
+
+TEST_CASE("Copy a parameter wrapper.", "[Regression][VectorFactory]") {
+  ParamWrapper params(0.5, 3);
+  ParamWrapper copy = params;
+  REQUIRE(copy.unwrap<double, int>() == std::make_tuple(0.5, 3));
 }

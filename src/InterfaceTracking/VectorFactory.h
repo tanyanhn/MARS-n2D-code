@@ -3,6 +3,7 @@
 #include <any>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <type_traits>
 
 #include "InterfaceTracking/VectorFunction.h"
 
@@ -11,7 +12,12 @@ class ParamWrapper {
   std::any data_;
 
  public:
+  // Not for copying: a non-const ParamWrapper would match Args&& better than
+  // the copy constructor.
   template <typename... Args>
+    requires(!(sizeof...(Args) == 1 &&
+               (std::is_same_v<std::remove_cvref_t<Args>, ParamWrapper> &&
+                ...)))
   ParamWrapper(Args&&... args)
       : data_(std::make_tuple(std::forward<Args>(args)...)) {}
 

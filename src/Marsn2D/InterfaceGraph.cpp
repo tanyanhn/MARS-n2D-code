@@ -152,6 +152,9 @@ void approxInterfaceGraph<Order>::updateCurve() {
 
     vector<ApproxEdge> pieces;
     crv.split(brks, pieces, tol);
+    // An edge not longer than the tolerance has no piece.
+    if (pieces.size() != spline.size())
+      throw std::runtime_error("An edge is too short to be fitted.");
 
     for (size_t i = 0; i < pieces.size(); ++i)
       output[spline[i]] = std::move(pieces[i]);

@@ -374,16 +374,20 @@ Real area(const Curve<2, Order> &gon, Real tol) {
   int i = 0;
   std::vector<Real> vals;
   vals.reserve(gon.getPolys().size());
-  // apply the Green's formula
+  // Apply the Green's formula relative to the first point. The error caused by
+  // a gap is the gap times the coordinates, so these must be small.
+  const auto p0 = pts.front();
   for (const auto &p : gon.getPolys()) {
     auto x = getComp(p, 0);
     auto y = getComp(p, 1);
     Real localVal;
     if (xdy) {
-      auto dy = y.der(); 
+      auto dy = y.der();
+      x[0] -= p0[0];
       localVal = (x * dy).prim()(knots[i + 1] - knots[i]);
     } else {
       auto dx = x.der();
+      y[0] -= p0[1];
       localVal = (-y * dx).prim()(knots[i + 1] - knots[i]);
     }
     // a += localVal;
@@ -681,12 +685,15 @@ template <int Dim, int Order>
 OPTNONE_FUNC
 auto Curve<Dim, Order>::getComparablePoint(Real tol, int type) const
     -> rVec {
+  // The rounding errors of the end point must not change the direction to the
+  // returned point, so the distance does not follow a smaller tolerance.
+  const Real range = std::max(tol, Real(1e-10));
   if (type == 0) {
     int i = 0;
     // ignore tiny curve pieces
     while (i < polys.size() - 1 && tol > knots[i + 1] - knots[0]) ++i;
     Real lastRange = knots[i + 1] - knots[i];
-    Real disturbance = std::min(tol, lastRange) / 2;
+    Real disturbance = std::min(range, lastRange) / 2;
     Real t0 = disturbance;
     return (polys[i](t0));
   }
@@ -694,7 +701,7 @@ auto Curve<Dim, Order>::getComparablePoint(Real tol, int type) const
     int i = polys.size() - 1;
     while (i > 0 && tol > knots[knots.size() - 1] - knots[i]) --i;
     Real lastRange = knots[i + 1] - knots[i];
-    Real disturbance = std::min(tol, lastRange) / 2;
+    Real disturbance = std::min(range, lastRange) / 2;
     Real t0 = lastRange - disturbance;
     return (polys[i](t0));
   }

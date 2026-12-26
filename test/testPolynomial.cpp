@@ -51,7 +51,7 @@ TEST_CASE("Polynomial::translate", "[Poly][Op]") {
     g = f.translate(x0, true);
     REQUIRE(std::fabs(g(y) - f(x)) < localTol);
 
-    REQUIRE((-f + f * 1)(x) < localTol);
+    REQUIRE(std::fabs((-f + f * 1)(x)) < localTol);
   }
 }
 

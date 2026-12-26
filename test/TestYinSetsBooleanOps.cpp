@@ -17,7 +17,9 @@ void TestYinSetsBooleanOps::doTest(const string &name1, const string &name2,
   ifstream input1(file1, std::ios::binary);
   ifstream input2(file2, std::ios::binary);
   ifstream input3(file3, std::ios::binary);
-  assert(input1 && input2 && input3);
+  CPPUNIT_ASSERT_MESSAGE("cannot open " + file1, input1.good());
+  CPPUNIT_ASSERT_MESSAGE("cannot open " + file2, input2.good());
+  CPPUNIT_ASSERT_MESSAGE("cannot open " + file3, input3.good());
 
   const int Dim = 2;
   const int Order = 2;

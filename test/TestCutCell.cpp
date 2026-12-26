@@ -60,6 +60,7 @@ TEST_CASE("Circle Cut Cell", "[Circle][CutCell][SegmentedRealizableSpadjor]") {
     int N = 16;
     Box<2> box(0, N - 1);
     auto [res, boundary, tags] = circle.cutCell(box, range, addInner);
+    requireCellAreas(circle, res, tags, N);
     // output res
     if (output) {
       auto dir = rootDir + "/results/CutCell/";
@@ -146,6 +147,7 @@ TEST_CASE("Rectangle Cut Cell",
     vector<OrientedJordanCurve<2, Order>> curves({rect});
     YinSet<DIM, Order> rectangle({curves}, distTol());
     auto [res, boundary, tags] = rectangle.cutCell(box, range, addInner);
+    requireCellAreas(rectangle, res, tags, N);
     // output res
     if (output) {
       auto dir = rootDir + "/results/CutCell/";

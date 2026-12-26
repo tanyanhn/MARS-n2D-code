@@ -30,6 +30,7 @@ void TestLocater::doTest(int num) {
 
   ifstream infile(string(std::string(ROOT_DIR) + "/test/data/testLocater-") +
                   (char)('0' + num) + ".input");
+  CPPUNIT_ASSERT_MESSAGE("cannot open the input", infile.good());
   infile >> numCurve;
   for (int n = 0; n < numCurve; ++n) {
     int nk;
@@ -50,6 +51,7 @@ void TestLocater::doTest(int num) {
   infile.close();
   infile.open(string(std::string(ROOT_DIR) + "/test/data/testLocater-") +
               (char)('0' + num) + ".answer");
+  CPPUNIT_ASSERT_MESSAGE("cannot open the answer", infile.good());
   answer.resize(nq);
   for (int k = 0; k < nq; ++k) infile >> answer[k];
   infile.close();
