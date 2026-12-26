@@ -89,6 +89,8 @@ void PastingMap<Order, Num, Selector>::formCellClosedLoops(vector<OrientedJordan
       auto id = *necessaryEdge.begin();
       auto startpoint = endPoints[id].first;
       auto iter = cellGraph.find(startpoint);
+      if (iter == cellGraph.end() || !iter->second.contains(id))
+        throw std::runtime_error("start candidates, may enlarge Tol value.");
       cands = iter;
       outEdge = cands->second.find(id);
       // take care of the starting point

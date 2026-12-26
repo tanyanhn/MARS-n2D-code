@@ -49,22 +49,23 @@ struct CutCellHelper {
   static auto pastCells(
       rVec lo, rVec h, Box<DIM> box,
       const vector<vector<vector<Curve<2, Order>>>> &gridCurves,
-      vector<vector<YinSetPtr>> &gridSRS, Real tol);
+      const vector<vector<Real>> &shares, vector<vector<YinSetPtr>> &gridSRS,
+      Real tol);
 
-  // The winding numbers of the curves around the points, plus 1 if the set they
-  // bound is unbounded: 1 inside and 0 outside. Unlike PointsLocater, which
-  // looks at the nearest segment only, the result does not change if the two
-  // sides of a thin filament or gap away from the point have changed places. A
-  // point on a curve may be on any side.
-  static vector<int> windingNumbers(
-      const std::vector<OrientedJordanCurve<2, Order>> &orientedJordanCurves,
-      const vector<rVec> &points, bool bounded);
+  // The area of the set in each cell relative to the cell, by Green's formula
+  // applied to the pieces of the boundary in the cell and in those above it. It
+  // does not depend on pasting, and is not affected if the two sides of a thin
+  // filament or gap have changed places.
+  static vector<vector<Real>> cellShares(
+      rVec lo, rVec h, Box<DIM> box,
+      const vector<vector<vector<Curve<2, Order>>>> &gridCurves, bool bounded);
 
   // fill inner grid.
   static auto fillInner(
-      rVec lo, rVec h, Box<DIM> box, const SRS &srs,
+      rVec lo, rVec h, Box<DIM> box,
       const vector<vector<vector<Curve<2, Order>>>> &gridCurves,
-      vector<vector<YinSetPtr>> &gridSRS, bool addInner = false);
+      const vector<vector<Real>> &shares, vector<vector<YinSetPtr>> &gridSRS,
+      bool addInner = false);
 };
 
 template <int Order>
@@ -340,11 +341,11 @@ void CutCellHelper<Order>::pastByOrder(
 }
 
 template <int Order>
-OPTNONE_FUNC
-auto CutCellHelper<Order>::pastCells(
+OPTNONE_FUNC auto CutCellHelper<Order>::pastCells(
     rVec lo, rVec h, Box<DIM> box,
     const vector<vector<vector<Curve<2, Order>>>> &gridCurves,
-    vector<vector<YinSetPtr>> &gridSRS, Real tol) {
+    const vector<vector<Real>> &shares, vector<vector<YinSetPtr>> &gridSRS,
+    Real tol) {
   loop_box_2(box, i0, i1) {
     gridSRS[i0][i1] = nullptr;
     if (gridCurves[i0][i1].empty()) {
@@ -416,22 +417,27 @@ auto CutCellHelper<Order>::pastCells(
     }
 
     const auto closedPieces = res;
+    // The area of the loops is correct up to that of some whole cells, see
+    // fillInner. Throws if a loop is not closed.
+    auto isCorrect = [&]() {
+      Real share = shares[i0][i1];
+      for (const auto &crv : res) share -= area(crv) / (h[0] * h[1]);
+      return std::abs(share - std::round(share)) <
+             std::max(1e-6, 100 * distTol() / std::min(h[0], h[1]));
+    };
+    bool pasted = false;
     try {
       pasting.formClosedLoops(res);
-      for (const auto &crv : res) area(crv);  // throws if it is not closed
+      pasted = isCorrect();
     } catch (const std::runtime_error &) {
-      // The two sides of a thin filament or gap end at the same point up to the
-      // tolerance, and their directions there are equal up to the rounding error.
+    }
+    if (!pasted) {
+      // The sides of thin filaments or gaps coincide up to the tolerance. Their
+      // directions at the border are equal up to the rounding error, or one has
+      // been taken for the duplicate of another.
       res = closedPieces;
       pastByOrder(rect, pieces, positions, res);
     }
-    // If the two sides have changed places at both ends, the border is passed
-    // once too often. The set in a cell is not larger than the cell.
-    Real total = 0;
-    for (const auto &crv : res) total += area(crv);
-    const Real cell = h[0] * h[1];
-    for (; total > cell * (1 + 1e-9); total -= cell)
-      res.emplace_back(rect.reverse());
     if (res.empty()) continue;
     vector<OrientedJordanCurve<2, Order>> vecCrv;
     for (auto &&crv : res) {
@@ -455,54 +461,41 @@ auto CutCellHelper<Order>::pastCells(
 }
 
 template <int Order>
-vector<int> CutCellHelper<Order>::windingNumbers(
-    const std::vector<OrientedJordanCurve<2, Order>> &orientedJordanCurves,
-    const vector<rVec> &points, bool bounded) {
-  // points sorted by their first coordinate
-  vector<std::pair<Real, std::size_t>> byX;
-  for (std::size_t i = 0; i < points.size(); ++i)
-    byX.emplace_back(points[i][0], i);
-  std::sort(byX.begin(), byX.end());
-  // the winding number is the signed number of crossings below the point
-  vector<int> winding(points.size(), bounded ? 0 : 1);
-  for (const auto &jordanCrv : orientedJordanCurves) {
-    const auto [crv, dists] = jordanCrv.makeMonotonic(0);
-    const auto &polys = crv.getPolys();
-    for (std::size_t i = 0; i < polys.size(); ++i) {
-      const rVec p0 = polys[i][0];
-      // the start of the next piece, so that no crossing is lost or repeated
-      const rVec p1 = polys[(i + 1) % polys.size()][0];
-      if (p0[0] == p1[0]) continue;
-      const int sign = p0[0] < p1[0] ? 1 : -1;
-      const Real left = std::min(p0[0], p1[0]);
-      const Real right = std::max(p0[0], p1[0]);
-      const Real low = std::min(p0[1], p1[1]);
-      const Real high = std::max(p0[1], p1[1]);
-      auto it = std::lower_bound(byX.begin(), byX.end(),
-                                 std::make_pair(left, std::size_t(0)));
-      for (; it != byX.end() && it->first < right; ++it) {
-        const Real y = points[it->second][1];
-        if (y <= low) continue;
-        if (y < high) {
-          const Polynomial<Order, long double> xPoly(getComp(polys[i], 0));
-          const Polynomial<Order, long double> yPoly(getComp(polys[i], 1));
-          const long double t =
-              bisectMonotonic(xPoly, (long double)it->first, dists[i]);
-          if (y <= yPoly(t)) continue;
+vector<vector<Real>> CutCellHelper<Order>::cellShares(
+    rVec lo, rVec h, Box<DIM> box,
+    const vector<vector<vector<Curve<2, Order>>>> &gridCurves, bool bounded) {
+  const int N0 = box.hi()[0] - box.lo()[0] + 1;
+  const int N1 = box.hi()[1] - box.lo()[1] + 1;
+  vector<vector<Real>> shares(N0, vector<Real>(N1));
+  for (int i0 = 0; i0 < N0; ++i0) {
+    // the integral of -dx over the pieces above the cell, relative to h[0]
+    Real above = bounded ? 0 : 1;
+    for (int i1 = N1 - 1; i1 >= 0; --i1) {
+      Real inside = 0, passed = 0;
+      for (const auto &crv : gridCurves[i0][i1]) {
+        const auto &knots = crv.getKnots();
+        const auto &polys = crv.getPolys();
+        for (std::size_t i = 0; i < polys.size(); ++i) {
+          auto y = getComp(polys[i], 1);
+          y[0] -= lo[1] + h[1] * i1;
+          inside -=
+              (y * getComp(polys[i], 0).der()).prim()(knots[i + 1] - knots[i]);
         }
-        winding[it->second] += sign;
+        passed -= crv.endpoint()[0] - crv.startpoint()[0];
       }
+      shares[i0][i1] = above + inside / (h[0] * h[1]);
+      above += passed / h[0];
     }
   }
-  return winding;
+  return shares;
 }
 
 template <int Order>
-OPTNONE_FUNC
-auto CutCellHelper<Order>::fillInner(
-    rVec lo, rVec h, Box<DIM> box, const SRS &srs,
+OPTNONE_FUNC auto CutCellHelper<Order>::fillInner(
+    rVec lo, rVec h, Box<DIM> box,
     const vector<vector<vector<Curve<2, Order>>>> &gridCurves,
-    vector<vector<YinSetPtr>> &gridSRS, bool addInner) {
+    const vector<vector<Real>> &shares, vector<vector<YinSetPtr>> &gridSRS,
+    bool addInner) {
   const int N0 = box.hi()[0] - box.lo()[0] + 1;
   const int N1 = box.hi()[1] - box.lo()[1] + 1;
   vector<vector<int>> tags(N0, vector<int>(N1, CellType::UNKNOWN));
@@ -514,100 +507,28 @@ auto CutCellHelper<Order>::fillInner(
       tags[i0][i1] = CellType::UNKNOWN;
     }
   }
-  auto iLo = box.lo();
-  auto iHi = box.hi();
-  vector<iVec> queue;
-  std::function<void(CellType)> dfsMark = [&queue, &tags, iLo,
-                                           iHi](CellType tag) {
-    while (!queue.empty()) {
-      iVec cur = queue.back();
-      queue.pop_back();
-      tags[cur[0]][cur[1]] = tag;
-      if (cur[0] > iLo[0] && tags[cur[0] - 1][cur[1]] == CellType::UNKNOWN) {
-        queue.push_back(iVec{cur[0] - 1, cur[1]});
-      }
-      if (cur[0] < iHi[0] && tags[cur[0] + 1][cur[1]] == CellType::UNKNOWN) {
-        queue.push_back(iVec{cur[0] + 1, cur[1]});
-      }
-      if (cur[1] > iLo[1] && tags[cur[0]][cur[1] - 1] == CellType::UNKNOWN) {
-        queue.push_back(iVec{cur[0], cur[1] - 1});
-      }
-      if (cur[1] < iHi[1] && tags[cur[0]][cur[1] + 1] == CellType::UNKNOWN) {
-        queue.push_back(iVec{cur[0], cur[1] + 1});
-      }
-    }
-  };
-
-  bool bounded = srs.isBounded(0);
   loop_box_2(box, i0, i1) {
-    if (tags[i0][i1] == CellType::UNKNOWN) {
-      queue.push_back(iVec{i0, i1});
-      rVec mid = lo + h * iVec{i0, i1} + h * 0.5;
-      const bool inner = windingNumbers(srs.getOrientedJordanCurvesRef(), {mid},
-                                        bounded)[0] > 0;
-      while (!queue.empty())
-        dfsMark(inner ? CellType::INNER : CellType::OUTER);
-    }
+    if (tags[i0][i1] == CellType::UNKNOWN)
+      tags[i0][i1] = shares[i0][i1] > 0.5 ? CellType::INNER : CellType::OUTER;
   }
   // The loops obtained by pasting are correct up to the border of the cell: a
   // hole lacks it, and if the two sides of a thin filament or gap have changed
   // places by the numerical error, it is passed once too often or too rarely.
-  // At any point of the cell, the winding number of the boundary minus that of
-  // the loops is the number of borders to be added. Only a point between two
-  // sides that have changed places yields another number, so take the median
-  // over some points, no two of which have a common coordinate. The number can
-  // only differ from the obvious one if the area is close to that of no or a
-  // whole cell.
-  constexpr int numSamples = 9;
-  auto shareOf = [&](int i0, int i1) -> Real {
-    return gridSRS[i0][i1] == nullptr ? 0
-                                      : gridSRS[i0][i1]->area() / (h[0] * h[1]);
-  };
-  vector<iVec> doubtful;
-  vector<rVec> samples;
+  // The area tells how many borders are to be added.
   loop_box_2(box, i0, i1) {
     if (tags[i0][i1] != CellType::BOUNDARY) continue;
-    const Real share = shareOf(i0, i1);
-    if (std::abs(share) > 0.1 && share < 0.9) continue;
-    doubtful.push_back(iVec{i0, i1});
-    for (int k = 0; k < numSamples; ++k)
-      samples.push_back(lo + h * (iVec{i0, i1} +
-                                  rVec{k + 0.5, k * 4 % numSamples + 0.5} /
-                                      Real(numSamples)));
-  }
-  const auto expected =
-      windingNumbers(srs.getOrientedJordanCurvesRef(), samples, bounded);
-  vector<vector<int>> missing(N0, vector<int>(N1, 0));
-  loop_box_2(box, i0, i1) {
-    if (tags[i0][i1] == CellType::BOUNDARY && shareOf(i0, i1) < -0.1)
-      missing[i0][i1] = 1;
-  }
-  for (std::size_t i = 0; i < doubtful.size(); ++i) {
-    const auto [i0, i1] = std::make_pair(doubtful[i][0], doubtful[i][1]);
-    const auto first = numSamples * i;
-    vector<int> diff(expected.begin() + first,
-                     expected.begin() + first + numSamples);
-    if (gridSRS[i0][i1] != nullptr) {
-      const auto pasted =
-          windingNumbers(gridSRS[i0][i1]->getBoundaryCycles(),
-                         vector<rVec>(samples.begin() + first,
-                                      samples.begin() + first + numSamples),
-                         true);
-      for (int k = 0; k < numSamples; ++k) diff[k] -= pasted[k];
-    }
-    std::nth_element(diff.begin(), diff.begin() + numSamples / 2, diff.end());
-    missing[i0][i1] = diff[numSamples / 2];
-  }
-  loop_box_2(box, i0, i1) {
-    if (tags[i0][i1] != CellType::BOUNDARY) continue;
-    const Real share = shareOf(i0, i1) + missing[i0][i1];
-    if (gridSRS[i0][i1] == nullptr || missing[i0][i1] != 0) {
+    const Real pasted = gridSRS[i0][i1] == nullptr
+                            ? 0
+                            : gridSRS[i0][i1]->area() / (h[0] * h[1]);
+    const int missing = std::lround(shares[i0][i1] - pasted);
+    const Real share = pasted + missing;
+    if (gridSRS[i0][i1] == nullptr || missing != 0) {
       if (share > 0 && share < 1) {
         auto localLo = lo + h * iVec{i0, i1};
         Curve<2, Order> rect = createRect<Order>(localLo, localLo + h);
         auto vecCrv = gridSRS[i0][i1]->getBoundaryCycles();
-        for (int k = 0; k < std::abs(missing[i0][i1]); ++k)
-          vecCrv.push_back(missing[i0][i1] > 0 ? rect : rect.reverse());
+        for (int k = 0; k < std::abs(missing); ++k)
+          vecCrv.push_back(missing > 0 ? rect : rect.reverse());
         gridSRS[i0][i1] = std::make_shared<YinSet<2, Order>>(
             SRS(std::move(vecCrv)), distTol());
       } else {

@@ -660,6 +660,97 @@ TEST_CASE("Cut cells by a curve with tiny parameters.",
   REQUIRE_THROWS_AS(cutArea(square(0x1p-46), 8), std::runtime_error);
 }
 
+TEST_CASE("Cut cells by five thin bands.", "[Regression][CutCell]") {
+  // The left and the right end of the lower side of the bands. Five points
+  // (k + 0.5, 4 k % 9 + 0.5) / 36 of the cell (1, 1) are on them up to
+  // rounding.
+  const vector<std::pair<Real, Real>> sides{
+      {0.26591666666666669, 0.25861666666666666},
+      {0.37736666666666668, 0.37026666666666669},
+      {0.48902777777777778, 0.48152777777777778},
+      {0.35051111111111111, 0.34311111111111109},
+      {0.46208333333333335, 0.45458333333333339}};
+  distTol(1e-12);
+  newtonTol(1e-15);
+  // With the last width, the bands vanish within the tolerance.
+  const Real width = GENERATE(1e-3, 1e-6, 2.5e-13);
+  const bool gap = GENERATE(false, true);
+  vector<Curve<2, 4>> loops;
+  for (auto [left, right] : sides) {
+    auto band = polyline<4>({{0.125, left},
+                             {0.625, right},
+                             {0.625, right + width},
+                             {0.125, left + width},
+                             {0.125, left}});
+    loops.push_back(gap ? band.reverse() : band);
+  }
+  if (gap) loops.push_back(createRect<4>({0.03, 0.03}, {0.97, 0.97}));
+  Real exact = 0;
+  for (const auto& loop : loops) exact += area(loop);
+  REQUIRE(std::abs(cutArea(makeYinSet<4>(loops, distTol()), 4) - exact) <
+          1e-11);
+}
+
+TEST_CASE("Cut cells by a curve along a grid line with small parameters.",
+          "[Regression][CutCell]") {
+  distTol(1e-12);
+  newtonTol(1e-15);
+  const vector<Point> pts{
+      {0.3, 0.5}, {0.45, 0.5}, {0.45, 0.59}, {0.3, 0.59}, {0.3, 0.5}};
+  const Real dt = GENERATE(1e-1, 1e-7);
+  Curve<2, 4> crv;
+  for (int i = 0; i < 4; ++i) {
+    Polynomial<4, Point> poly;
+    poly[0] = pts[i];
+    poly[1] = (pts[i + 1] - pts[i]) / dt;
+    poly[2] = poly[3] = Point{0, 0};
+    crv.concat(poly, dt);
+  }
+  REQUIRE(std::abs(cutArea(makeYinSet<4>({crv}, distTol()), 4) - 0.0135) <
+          1e-12);
+}
+
+TEST_CASE("Cut cells by several gaps within the tolerance of each other.",
+          "[Regression][CutCell]") {
+  const Real tol = GENERATE(1e-10, 1e-12);
+  distTol(tol);
+  newtonTol(1e-15);
+  auto slit = [](Real c, Real width) {
+    auto at = [](Real x, Real s) { return Point{x, 0.31 + 0.4 * x + s}; };
+    return polyline<4>({at(0.3, c), at(0.3, c + width), at(0.8, c + width),
+                        at(0.8, c), at(0.3, c)});
+  };
+  const vector<Curve<2, 4>> loops{slit(0, 2 * tol), slit(2.3 * tol, 0.3 * tol),
+                                  createRect<4>({0.02, 0.02}, {0.98, 0.98})};
+  Real exact = 0;
+  for (const auto& loop : loops) exact += area(loop);
+  REQUIRE(std::abs(cutArea(makeYinSet<4>(loops, tol), 8) - exact) < 10 * tol);
+}
+
+TEST_CASE("Cut cells by rings within the tolerance of each other.",
+          "[Regression][CutCell]") {
+  // Pasting starts from an edge that is no longer found at its start.
+  distTol(1e-9);
+  newtonTol(1e-15);
+  const int num = GENERATE(12, 24, 48);
+  const Real gap = GENERATE(3e-10, 4e-10, 7e-10);
+  vector<Curve<2, 4>> loops;
+  Real exact = 0;
+  for (int k = 0; k < 5; ++k) {
+    vector<Point> pts;
+    for (int i = 0; i <= num; ++i) {
+      const Real t = 2 * M_PI * (i % num) / num - 1.25;
+      pts.push_back(Point{0.5, 0.5} +
+                    Point{std::cos(t), std::sin(t)} * (0.23 - k * gap));
+    }
+    auto ring = polyline<4>(pts);
+    loops.push_back(k % 2 ? ring.reverse() : ring);
+    exact += area(loops.back());
+  }
+  REQUIRE(std::abs(cutArea(makeYinSet<4>(loops, distTol()), 32) - exact) <
+          1e-7);
+}
+
 TEST_CASE("Inner cells next to a gap whose sides have changed places.",
           "[Regression][CutCell]") {
   distTol(1e-12);

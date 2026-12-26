@@ -61,9 +61,24 @@ class PastingMap {
   // points; the area between the curves tells whether they differ elsewhere.
   bool coincide(const Crv& lhs, const Crv& rhs) const {
     if (!lhs.equal(rhs, tol)) return false;
-    Crv loop = lhs;
-    loop.concat(rhs.reverse());
-    return std::abs(area(loop, tol * 2)) <=
+    const auto origin = lhs.startpoint();
+    // The curves are not joined to a loop, as the parameters of a curve lose
+    // precision when they are shifted to those of the other.
+    auto integral = [&origin](const Crv& crv) {
+      Real res = 0;
+      const auto& knots = crv.getKnots();
+      const auto& polys = crv.getPolys();
+      for (size_t i = 0; i < polys.size(); ++i) {
+        auto x = getComp(polys[i], 0);
+        auto y = getComp(polys[i], 1);
+        x[0] -= origin[0];
+        y[0] -= origin[1];
+        const Real dt = knots[i + 1] - knots[i];
+        res += ((x * y.der()).prim()(dt) - (y * x.der()).prim()(dt)) / 2;
+      }
+      return res;
+    };
+    return std::abs(integral(lhs) - integral(rhs)) <=
            tol * 4 * (arclength(lhs) + arclength(rhs));
   }
 

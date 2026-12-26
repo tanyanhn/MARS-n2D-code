@@ -380,14 +380,16 @@ auto YinSet<2, Order>::cutCell(const Box<Dim> &box, const Interval<Dim> &range,
                                     gridCurves, newtonTol());
 
   // past in every cells.
+  const auto shares = CutCellHelper<Order>::cellShares(
+      lo, h, box, gridCurves, SegmentedRealizableSpadjor<Order>::isBounded(0));
   // try{
-  CutCellHelper<Order>::pastCells(lo, h, box, gridCurves, ret, tol);
+  CutCellHelper<Order>::pastCells(lo, h, box, gridCurves, shares, ret, tol);
   // } catch (...) {
   //   CutCellHelper<Order>::pastCells(lo, h, box, gridCurves, ret, tol);
   // }
 
   // fill inner cell rectangles.
-  auto tags = CutCellHelper<Order>::fillInner(lo, h, box, *this, gridCurves,
+  auto tags = CutCellHelper<Order>::fillInner(lo, h, box, gridCurves, shares,
                                               ret, addInner);
 
   return {std::move(ret), std::move(gridCurves), std::move(tags)};
