@@ -25,9 +25,10 @@ class OrientedJordanCurve : public Curve<Dim, Order> {
       : Curve<Dim, Order>(curve) {
     // makeSelfMonotonic(distTol());
     VecCompare<Real, Dim> vCmp(distTol());
-    assert(curve.empty() || vCmp(curve.startpoint(), curve.endpoint()) == 0 &&
-                                "Initial OrientedJordanCurve must maintain "
-                                "startpoint == endpoint.");
+    assert(curve.empty() ||
+           vCmp.compare(curve.startpoint(), curve.endpoint()) == 0 &&
+               "Initial OrientedJordanCurve must maintain "
+               "startpoint == endpoint.");
   }
   virtual ~OrientedJordanCurve() = default;
 
@@ -48,13 +49,14 @@ class OrientedJordanCurve : public Curve<Dim, Order> {
   void makeSelfMonotonic(Real tol) { *this = this->makeMonotonic(tol).first; }
 
   // locate the point in the OrientedJordanCurve.
+  // The values are those returned by PointsLocater.
   enum class LocateResult {
     // point is inside the curve.
-    INSIDE,
+    INSIDE = 1,
     // point is outside the curve.
-    OUTSIDE,
+    OUTSIDE = -1,
     // point is on the curve.
-    ON_CURVE
+    ON_CURVE = 0
   };
   auto locate(const Vec<Real, Dim>& point, Real tol = distTol()) const
       -> LocateResult;

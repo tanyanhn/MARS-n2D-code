@@ -124,7 +124,7 @@ void dumpVecYinSet(const vector<vector<YinSetPtr<Order>>>& data,
                       std::ostream& os) {
   int num = 0;
   int N1 = data.size();
-  int N2 = data[0].size();
+  int N2 = data.empty() ? 0 : data[0].size();
   for (int i0 = 0; i0 < N1; i0++) {
     for (int i1 = 0; i1 < N2; i1++) {
       if (data[i0][i1]) {

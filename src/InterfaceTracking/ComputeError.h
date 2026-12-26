@@ -302,8 +302,8 @@ OPTNONE_FUNC
   if (RichardsonExtrapolation) {
     for (auto &row : ret) {
       for (auto &L : row) {
-        L.pop_back();
-        L.pop_back();
+        // with a single grid there is nothing to compare, leave the row empty
+        L.resize(num > 1 ? L.size() - 2 : 0);
       }
     }
   }

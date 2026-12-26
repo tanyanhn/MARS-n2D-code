@@ -80,6 +80,7 @@ auto SegmentsIntersector::findIntersections(const std::vector<Seg> &lineSet)
   // initialization of the event queue
   for (cpSeg i = lineSet.begin(); i != lineSet.end(); i++) {
     int s = pt_cmp.compare(i->p[0], i->p[1]);
+    if (s == 0) throw std::runtime_error("Segment has zero length");
     eventEnqueue(i->p[0], i, s);
     eventEnqueue(i->p[1], i, -s);
   }

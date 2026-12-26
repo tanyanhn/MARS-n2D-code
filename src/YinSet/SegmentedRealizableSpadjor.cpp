@@ -288,7 +288,7 @@ SegmentedRealizableSpadjor<2>::SegmentedRealizableSpadjor(
   for (const auto &crv : aSpadjor) {
     tmp.emplace_back(crv);
   }
-  *this = SegmentedRealizableSpadjor<2>(tmp);
+  *this = SegmentedRealizableSpadjor<2>(tmp, tolForSegmentation);
 }
 
 template <>

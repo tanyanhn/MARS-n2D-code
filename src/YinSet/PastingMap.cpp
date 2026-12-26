@@ -3,11 +3,11 @@
 #include <algorithm>
 
 template <int Order, typename Num, class Selector>
-void PastingMap<Order, Num, Selector>::removeEdge(const rVec &oldtail, auto &repo,
-                                             Iter eit) {
+void PastingMap<Order, Num, Selector>::removeEdge(auto &outEdges, auto repo,
+                                                  Iter eit) {
   necessaryEdge.erase(*eit);
   repo->second.erase(eit);
-  if (repo->second.empty()) graph.erase(oldtail);
+  if (repo->second.empty()) outEdges.erase(repo);
 }
 
 template <int Order, typename Num, class Selector>
@@ -49,7 +49,7 @@ void PastingMap<Order, Num, Selector>::formClosedLoops(vector<OrientedJordanCurv
     jordan.concat(allCrvs[*outEdge]);
     newtail = jordan.endpoint();
     // delete the already-used out-edge
-    removeEdge(oldtail, cands, outEdge);
+    removeEdge(graph, cands, outEdge);
 
     auto h = std::find_if(
         footprint.cbegin(), footprint.cend(),
@@ -112,7 +112,7 @@ void PastingMap<Order, Num, Selector>::formCellClosedLoops(vector<OrientedJordan
     jordan.concat(allCrvs[*outEdge]);
     newtail = endPoints[*outEdge].second;
     // delete the already-used out-edge
-    removeEdge(oldtail, cands, outEdge);
+    removeEdge(cellGraph, cands, outEdge);
 
     auto h = std::find_if(footprint.cbegin(), footprint.cend(),
                           [&](const auto &obj) {

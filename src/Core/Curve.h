@@ -158,8 +158,6 @@ OPTNONE_FUNC
   // normal Vector
   std::vector<rVec> normalVector(Real brk, Real tol) const;
 
-  // compare around a point p(boundary point)
-  int compare(const Curve& rhs, const rVec& p, int ix, int iy, Real tol) const;
   // type = 0, startpoint()
   // type = 1, endpoint()
   auto getComparablePoint(Real tol, int type = 0) const -> rVec;
@@ -176,14 +174,6 @@ OPTNONE_FUNC
   // curvature at t
   static Real curvature(const Polynomial<Order, Real>& xPoly,
                         const Polynomial<Order, Real>& yPoly, Real t);
-
- protected:
-  static Real paraCalculator(const auto& poly, int ix, Real x, Real t0,
-                             Real upperBound, Real tol) {
-    auto xPoly = getComp(poly, ix);
-    return auditedRoot(xPoly - x, t0, tol, newtonMaxIter(),
-                       ScalarRootCallSite::CurveComparison, 0, upperBound);
-  };
 
   // friend helpers
  public:

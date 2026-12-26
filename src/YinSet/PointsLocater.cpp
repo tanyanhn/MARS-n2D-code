@@ -121,15 +121,18 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
   if (ys.empty() || queries.empty()) {
     return {};
   }
-  using Crv = Curve<DIM, Order>;
   using localReal = long double;
-  using rVec = Vec<localReal, DIM>;
 
-  // <distance, point, normal, direction>
-  std::vector<std::tuple<localReal, rVec, rVec, Crv>> closest_points;
-  closest_points.resize(queries.size(),
-                        std::make_tuple(std::numeric_limits<localReal>::max(),
-                                        rVec{0, 0}, rVec{0, 0}, Crv()));
+  // The boundary point closest to a query along the line x = q[ix].
+  struct Closest {
+    localReal dist = std::numeric_limits<localReal>::max();
+    bool inside = false;  // location of the query told by this curve piece
+    // If the point is an end of the piece, the piece leaves it to the left (-1)
+    // or to the right (1) and rises by slope per unit length; otherwise 0.
+    int side = 0;
+    localReal slope = 0;
+  };
+  std::vector<Closest> closest_points(queries.size());
   const int ix = 0;
   const int iy = 1;
   // VecCompare<localReal, 2> vcmp(tol);
@@ -145,22 +148,33 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
       Polynomial<Order, localReal> yPoly(getComp(poly, iy));
       auto p0 = poly[0];
       auto p1 = poly(monotonicKnotsDist[i]);
-      Crv localCrv(poly, monotonicKnotsDist[i]);
-      if (p0[ix] > p1[ix]) std::swap(p0, p1);
+      const bool leftward = p0[ix] > p1[ix];
+      if (leftward) std::swap(p0, p1);
 
       for (int j = 0; j < queries.size(); ++j) {
         const auto &q = queries[j];
+        auto &pre = closest_points[j];
         localReal x = q[ix];
         if (x < p0[ix] - tol || x > p1[ix] + tol) continue;
-        if (norm(p0[iy] - q[iy]) > std::get<0>(closest_points[j]) &&
-            norm(p1[iy] - q[iy]) > std::get<0>(closest_points[j]))
+        if (p1[ix] - p0[ix] <= tol) {
+          // A vertical piece: its ends are handled by the adjacent pieces.
+          if (q[iy] > std::min(p0[iy], p1[iy]) - tol &&
+              q[iy] < std::max(p0[iy], p1[iy]) + tol)
+            pre.dist = 0;
+          continue;
+        }
+        if (norm(p0[iy] - q[iy]) > pre.dist + tol &&
+            norm(p1[iy] - q[iy]) > pre.dist + tol)
           continue;
 
+        Closest cur;
         localReal brk = -1;
-        if (x < p0[ix]) {
-          brk = 0;
-        } else if (x > p1[ix]) {
-          brk = monotonicKnotsDist[i];
+        if (x <= p0[ix] + tol || x >= p1[ix] - tol) {
+          // An end of the piece, possibly a multiple root: no need to solve.
+          cur.side = x <= p0[ix] + tol ? 1 : -1;
+          brk = (cur.side == 1) == leftward ? monotonicKnotsDist[i] : 0;
+          cur.slope = (brk == 0 ? 1 : -1) * yPoly.der()(brk) /
+                      std::abs(xPoly.der()(brk));
         } else {
           const std::uint64_t auditCandidateId =
               scalarRootAuditObserver() == nullptr
@@ -225,19 +239,16 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
           }
         }
         auto y = poly(brk)[iy];
-        auto d = norm(y - q[iy]);
-        rVec aim = {x, y};
-        if (norm(d - std::get<0>(closest_points[j])) < tol) {
-          auto preCrv = std::get<3>(closest_points[j]);
-          auto compareRes = localCrv.compare(preCrv, q, ix, iy, tol);
-          if (compareRes * (y - q[iy]) > 0) {
-            closest_points[j] = std::make_tuple(
-                d, aim, localCrv.normalVector(brk, tol)[0], localCrv);
-          }
-        } else if (d < std::get<0>(closest_points[j])) {
-          closest_points[j] = std::make_tuple(
-              d, aim, localCrv.normalVector(brk, tol)[0], localCrv);
-        }
+        cur.dist = norm(y - q[iy]);
+        // the Yin set lies to the left of its boundary
+        cur.inside = leftward == (y > q[iy]);
+        bool closer = cur.dist < pre.dist;
+        // Two pieces meet above or below q. If both leave the common point to
+        // the same side, the one turning towards q is closer.
+        if (norm(cur.dist - pre.dist) < tol)
+          closer = cur.side * pre.side > 0 &&
+                   (cur.slope - pre.slope) * (y - q[iy]) < 0;
+        if (closer) pre = cur;
       }
     }
   }
@@ -245,10 +256,10 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
   ret.resize(queries.size());
   for (int i = 0; i < queries.size(); ++i) {
     auto &cp = closest_points[i];
-    if (std::get<0>(cp) == std::numeric_limits<localReal>::max()) {
+    if (cp.dist == std::numeric_limits<localReal>::max()) {
       ret[i] = bounded ? -1 : 1;
-    } else if (std::get<0>(cp) > tol) {
-      ret[i] = dot(std::get<2>(cp), std::get<1>(cp) - queries[i]) > 0 ? 1 : -1;
+    } else if (cp.dist > tol) {
+      ret[i] = cp.inside ? 1 : -1;
     } else {
       ret[i] = 0;
     }

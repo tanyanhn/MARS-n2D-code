@@ -372,7 +372,8 @@ auto CutCellHelper<Order>::fillInner(
     if (gridSRS[i0][i1] != nullptr) {
       auto vol = gridSRS[i0][i1]->area();
       bool addRect = vol < -1e-8;
-      if (std::abs(vol) < distTol()) {
+      // a tiny area, or a negative one too small to be decided by its sign
+      if (std::abs(vol) < distTol() || (vol < 0 && !addRect)) {
         rVec mid = lo + h * iVec{i0, i1} + h * 0.5;
         int tag = PointsLocater(tol).operator()(
             srs.getOrientedJordanCurvesRef(), {mid}, bounded)[0];

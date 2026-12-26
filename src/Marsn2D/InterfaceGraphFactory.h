@@ -709,8 +709,9 @@ auto diskTEST(const std::string& jsonFile) {
   const rVec radius = params.domain.radius;
   vector<Real> parts = params.domain.parts;
   for (auto& part : parts) part *= 2 * M_PI;
-  const Real exactArea = M_PI * radius[0] * radius[1] / parts.size();
-  const Real exactLength = 2 * M_PI * radius[0] / parts.size() + 2 * radius[0];
+  const Real numPart = std::max<size_t>(parts.size(), 1);
+  const Real exactArea = M_PI * radius[0] * radius[1] / numPart;
+  const Real exactLength = 2 * M_PI * radius[0] / numPart + 2 * radius[0];
 
   // for multi grid.
   vector<Marsn2D::approxInterfaceGraph<Order>> vecDomain;

@@ -58,7 +58,7 @@ class PastingMap {
 
  protected:
   using Iter = std::set<size_t>::const_iterator;
-  void removeEdge(const rVec& oldtail, auto& repo, Iter eit);
+  void removeEdge(auto& outEdges, auto repo, Iter eit);
   Num tol;
   std::vector<Crv> allCrvs;
   std::map<rVec, std::set<size_t>, VecCompare<Num, SpaceDim>> graph;

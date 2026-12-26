@@ -128,6 +128,8 @@ Curve<Dim, Order>::extract(Real lo, Real hi, Real tol, bool exact) const {
   // avoid pieces with tiny length
   if (!exact && lo >= knots[ihead + 1] - tol) ihead++;
   if (!exact && hi <= knots[itail] + tol) itail--;
+  // hi is a knot: no zero-length piece at the tail
+  if (exact && itail > ihead && hi <= knots[itail]) itail--;
   if (ihead > itail) {
     throw std::runtime_error("Curve::extract: invalid range.");
   }
@@ -673,59 +675,6 @@ auto Curve<Dim, Order>::normalVector(Real brk, Real tol) const
 }
 
 template <int Dim, int Order>
-int Curve<Dim, Order>::compare(const Curve &rhs, const rVec &p, int ix, int iy,
-                               Real tol) const {
-  // extract the curve piece around the point p.
-  VecCompare<Real, Dim> vcmp(tol);
-  auto poly = polys[0];
-  Real lo = knots[0];
-  Real hi = knots[1];
-  Real range = hi - lo;
-  Real t0;
-  if (polys.size() > 1) {
-    if (vcmp(p, endpoint()) == 0) {
-      poly = polys.back();
-      lo = knots[knots.size() - 2];
-      hi = knots.back();
-    } else if (vcmp(p, startpoint()) != 0) {
-      assert(false && "point p not curve boundary point.");
-    }
-  }
-  if (vcmp(poly[0], p) == 0)
-    t0 = 0;
-  else
-    t0 = range;
-
-  if (rhs.getPolys().size() > 1)
-    return -rhs.compare(Curve(poly, hi - lo), p, ix, iy, tol);
-
-  auto rhsPoly = rhs.getPolys()[0];
-  auto rhsLo = rhs.getKnots()[0];
-  auto rhsHi = rhs.getKnots()[1];
-  auto rhsRange = rhsHi - rhsLo;
-  Real rhsT0;
-  if (vcmp(rhsPoly[0], p) == 0)
-    rhsT0 = 0;
-  else
-    rhsT0 = rhsRange;
-
-  // find intersection with x = p[ix] - tol / 2.
-  auto t = paraCalculator(poly, ix, p[ix] - tol / 2, t0, range, tol);
-  auto rhsT =
-      paraCalculator(rhsPoly, ix, p[ix] - tol / 2, rhsT0, rhsRange, tol);
-  if ((t > 0 && t < range) && (rhsT > 0 && rhsT < rhsRange))
-    return poly(t)[iy] < rhsPoly(rhsT)[iy] ? -1 : 1;
-  // find intersection with x = p[ix] + tol / 2.
-  t = paraCalculator(poly, ix, p[ix] + tol / 2, t0, range, tol);
-  rhsT = paraCalculator(rhsPoly, ix, p[ix] + tol / 2, rhsT0, rhsRange, tol);
-  if ((t > 0 && t < range) && (rhsT > 0 && rhsT < rhsRange))
-    return poly(t)[iy] < rhsPoly(rhsT)[iy] ? -1 : 1;
-
-  // uncomparable in (ix, iy) direction.
-  return 0;
-}
-
-template <int Dim, int Order>
 OPTNONE_FUNC
 auto Curve<Dim, Order>::getComparablePoint(Real tol, int type) const
     -> rVec {
@@ -929,6 +878,7 @@ auto Curve<Dim, Order>::curvatureBoundParams(
     std::transform(params.begin(), params.end(), sorted.begin(),
                    [&](Real t) { return std::min(std::max(t, lo), hi); });
     std::sort(sorted.begin(), sorted.end());
+    res.clear();
     fixed.reserve(sorted.size());
     for (const auto &t : sorted) {
       if (res.empty() || t - res.back() > tol) {

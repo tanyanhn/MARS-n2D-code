@@ -55,7 +55,7 @@ void YinSet<2, Order>::buildHasse(Real tol) {
   for (int i = 0; i < numCurves; ++i) {
     const auto &polys = orientedJordanCurves[i].getPolys();
     const auto &knots = orientedJordanCurves[i].getKnots();
-    somePoints[i] = polys[0]((knots[0] + knots[1]) / 2);
+    somePoints[i] = polys[0]((knots[1] - knots[0]) / 2);
     boxes[i] = boundingBox(orientedJordanCurves[i]);
     boundedness[i] = ::isBounded(orientedJordanCurves[i], tol);
   }

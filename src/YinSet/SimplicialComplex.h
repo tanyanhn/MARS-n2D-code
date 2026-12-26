@@ -155,8 +155,9 @@ class SimplicialComplex {
  public:
   // determine if contain a Simplex.
   bool contain(const SIM& s) const {
-    return simplexes[s.getDimension()].find(s) !=
-           simplexes[s.getDimension()].end();
+    const int dim = s.getDimension();
+    return dim >= 0 && dim < (int)simplexes.size() &&
+           simplexes[dim].find(s) != simplexes[dim].end();
   }
 
   // visualization
@@ -292,9 +293,7 @@ inline int SimplicialComplex<IdType>::erase(const SIM& s) {
 
 template <class IdType>
 inline int SimplicialComplex<IdType>::erase(SIM& s) {
-  int sNSim = s.getDimension();
-  auto b = simplexes[sNSim].find(s);
-  if (b == simplexes[sNSim].end()) return 0;
+  if (!contain(s)) return 0;
 
   vector<typename unordered_map<
       Vertex, set<SimplexIter, SimplexIterComp<IdType>>>::iterator>

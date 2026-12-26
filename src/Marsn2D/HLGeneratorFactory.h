@@ -36,7 +36,8 @@ OPTNONE_FUNC {
     }
     curvMax = std::min(curvMax, rhoMax);
     curvMin = std::max(curvMin, rhoMin);
-    Real rMin = std::max(rCMin, curvMin / curvMax);
+    // see MARSn2D::updateHL
+    Real rMin = std::min<Real>(1, std::max(rCMin, curvMin / curvMax));
 
     for (size_t i = 0; i < curv.size(); i++) {
       if (curv[i] <= curvMin)

@@ -260,7 +260,8 @@ void MARSn2D<Order, VelocityField>::updateHL(const vector<Real> &curv,
   }
   curvMax = std::min(curvMax, curvConfig_.rhoCRange.hi()[0]);
   curvMin = std::max(curvMin, curvConfig_.rhoCRange.lo()[0]);
-  Real rMin = std::max(curvConfig_.rCMin, curvMin / curvMax);
+  // no common part with rhoCRange gives curvMin > curvMax; keep hL <= hL_
+  Real rMin = std::min<Real>(1, std::max(curvConfig_.rCMin, curvMin / curvMax));
 
   for (size_t i = 0; i < curv.size(); i++) {
     if (curv[i] <= curvMin)

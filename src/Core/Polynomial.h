@@ -414,8 +414,6 @@ fzero<Polynomial<4, long double>, Polynomial<3, long double>>(
             "converge, f(x) = "
             "{}, dx = {} \n",
             fx, dx / div);
-        fzero<Polynomial<4, long double>, Polynomial<3, long double>>(
-            hf, hdf, hx0, maxIter, tol);
         break;
       }
     }

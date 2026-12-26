@@ -10,6 +10,7 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "RELEASE")
 endif()
 
 set(LIST_TEST testPolynomial TestCutCell TestInterfaceGraph TestMARSn2D
+              TestDegenerateGeometry
               RootFindingAuditCorpus RootMultiplicityGeometry
               RootSeedLocalization RootCandidateCertificate)
 foreach(test ${LIST_TEST})
@@ -88,7 +89,7 @@ add_executable(
   TestOrientedJordanCurve.cpp)
 target_link_libraries(UnitTest ${CppUnit_LIBRARY} ${MAIN_LIB} fmt::fmt)
 
-# add_test(
-#   NAME UnitTest
-#   COMMAND UnitTest
-#   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/test)
+add_test(
+  NAME UnitTest
+  COMMAND UnitTest
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/test)
