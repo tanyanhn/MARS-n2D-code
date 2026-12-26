@@ -46,9 +46,9 @@ def caller_parameter_action(call_site, parameter, lower, upper, tolerance,
     lower_threshold = lower + tolerance
     upper_threshold = upper - tolerance
     if parameter < lower_threshold or parameter > upper_threshold:
-        if lower - tolerance < parameter < lower_threshold:
+        if lower - tolerance <= parameter < lower_threshold:
             return lower, "clamp_lower"
-        if upper_threshold < parameter < upper + tolerance:
+        if upper_threshold < parameter <= upper + tolerance:
             return upper, "clamp_upper"
         return None, "retry" if attempt_index == 0 else "throw"
     return parameter, "interior"

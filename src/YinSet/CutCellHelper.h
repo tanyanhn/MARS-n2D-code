@@ -100,7 +100,7 @@ OPTNONE_FUNC
 
         for (int r = startRow; r <= endRow; ++r) {
           localReal row = lo + r * h;
-          auto solve = [&](localReal initialValue, int attemptIndex) {
+          auto solve = [&](localReal initialValue) {
             if (scalarRootAuditObserver() == nullptr)
               return configuredRoot(
                   xPoly - row, initialValue, tol, newtonMaxIter,
@@ -112,7 +112,6 @@ OPTNONE_FUNC
             metadata.segmentIndex = segmentIndex;
             metadata.coordinateIndex = k;
             metadata.discreteIndex = r;
-            metadata.attemptIndex = attemptIndex;
             metadata.domainSource =
                 ScalarRootAuditDomainSource::MonotonicCurvePiece;
             metadata.initialSource =
@@ -127,12 +126,26 @@ OPTNONE_FUNC
                 xPoly - row, initialValue, tol, newtonMaxIter,
                 ScalarRootCallSite::GridLineSpline, 0, knotsDist, &metadata);
           };
-          auto intersection = solve(knotsDist / 2, 0);
-          // not finite if the derivative vanishes at the initial value
-          if (!std::isfinite(intersection))
-            intersection = solve(knotsDist / 4, 1);
-          if (!std::isfinite(intersection))
-            throw std::runtime_error("intersectGridLine: root not found");
+          // row lies between p0 and p1, hence the piece contains a root.
+          auto bisect = [&] {
+            localReal left = 0, right = knotsDist;
+            for (int i = 0; i < 100; ++i) {
+              localReal mid = (left + right) / 2;
+              if (mid <= left || mid >= right) break;
+              ((xPoly(mid) < row) != swapped ? left : right) = mid;
+            }
+            return (left + right) / 2;
+          };
+          localReal intersection = solve(knotsDist / 2);
+          // Newton's method may fail to converge; its result is not finite if
+          // the derivative vanishes at the initial value. A root outside of the
+          // piece is dropped only if row is so close to p0 or p1 that it may
+          // have left the piece by rounding.
+          if (!std::isfinite(intersection) ||
+              std::abs(xPoly(intersection) - row) > distTol() ||
+              ((intersection <= 0 || intersection >= knotsDist) &&
+               std::min(row - p0, p1 - row) > distTol()))
+            intersection = bisect();
           if (intersection > 0 && intersection < knotsDist) {
             intersectionsForCurve.insert(intersection + knotStart);
             // auto p = xPoly(intersection);

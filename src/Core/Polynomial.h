@@ -405,6 +405,7 @@ fzero<Polynomial<4, long double>, Polynomial<3, long double>>(
   localReal dx = 0;
   localReal div = 1;
   int whileCount = 0;
+  const int maxStep = maxIter;
   while (maxIter-- > 0 && (std::abs(fx) > tol)) {
     localReal dfx = df(x0);
     dx = fx / dfx;
@@ -425,6 +426,34 @@ fzero<Polynomial<4, long double>, Polynomial<3, long double>>(
     div /= 2;
     x0 = localX0;
     fx = localFx;
+  }
+  if (!(std::abs(fx) <= tol)) {
+    // div is kept between the steps, so that a single backtracking may slow
+    // the search down to linear convergence. Search again from hx0 with div
+    // reset at every step, and keep the better result.
+    localReal x1 = hx0;
+    localReal f1 = f(x1);
+    for (int i = 0; i < maxStep && std::abs(f1) > tol; ++i) {
+      localReal step = f1 / df(x1);
+      localReal x2 = x1 - step;
+      localReal f2 = f(x2);
+      for (int j = 0; j < newtonSubCount() && !(std::abs(f2) < std::abs(f1));
+           ++j) {
+        step /= 2;
+        x2 = x1 - step;
+        f2 = f(x2);
+      }
+      if (!(std::abs(f2) < std::abs(f1))) break;
+      x1 = x2;
+      f1 = f2;
+    }
+    // A result that is not finite, i.e. the derivative vanished, is only
+    // replaced by a root.
+    if (std::abs(f1) <= tol ||
+        (std::isfinite(x0) && std::abs(f1) < std::abs(fx))) {
+      x0 = x1;
+      fx = f1;
+    }
   }
   if (maxIter < 0 && (std::abs(fx) > tol))
     std::cout << fmt::v11::format(

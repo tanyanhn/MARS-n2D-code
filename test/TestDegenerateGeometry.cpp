@@ -335,10 +335,58 @@ TEST_CASE("Given second derivatives at both ends.", "[Regression][Curve]") {
   REQUIRE(norm(tail[2] * 2 + tail[3] * (6 * h) - end) < 1e-12);
 }
 
-TEST_CASE("Rose curve with five petals.", "[Regression][InterfaceGraph]") {
+TEST_CASE("Grid line across a piece on which Newton's method is slow.",
+          "[Regression][CutCell]") {
+  // The same curve as in "Locate a point whose root needs a second initial
+  // value". The first step from t = 0.5 is cut by a factor of 16.
+  Polynomial<4, Point> poly;
+  poly[0] = Point{0, 0};
+  poly[1] = Point{0.9, 1};
+  poly[2] = Point{-2, 0};
+  poly[3] = Point{1.5, 0};
+  Curve<2, 4> crv;
+  crv.concat(poly, 1.);
+  crv.concat(polyline<4>({{0.4, 1}, {0, 1}, {0, 0}}));
+  distTol(1e-12);
+  const Real tol = GENERATE(1e-15, 2e-20);
+  // a single iteration does not suffice, the root is found by bisection
+  const int maxIter = GENERATE(1, 20, 200);
+  newtonTol(tol);
+  newtonMaxIter(maxIter);
+  vector<OrientedJordanCurve<2, 4>> loops{crv};
+  const Point h{0.37, 0.5}, lo{-0.37, -0.5};
+  auto params = CutCellHelper<4>::intersectGridLine(lo, lo + h * 4, h, loops,
+                                                    newtonTol());
+  YinSet<2, 4> region(std::move(loops), distTol());
+  auto cells = std::get<0>(
+      region.cutCell(Box<2>(0, 3), Interval<2>(lo, lo + h * 4), false));
+  newtonMaxIter(20);
+  newtonTol(1e-15);
+  REQUIRE(std::any_of(params[0].begin(), params[0].end(), [&](Real t) {
+    return t < 1 && std::abs(crv(t)[0] - 0.37) < 1e-12;
+  }));
+  Real total = 0;
+  for (const auto& column : cells)
+    for (const auto& cell : column)
+      if (cell) total += cell->area();
+  REQUIRE(std::abs(total - (0.9 / 2 - 2. / 3 + 1.5 / 4)) < 1e-10);
+}
+
+TEST_CASE("Newton's method after a backtracking step.", "[Regression][Root]") {
+  Polynomial<4, long double> poly;
+  poly[0] = -0.37L;
+  poly[1] = 0.9L;
+  poly[2] = -2;
+  poly[3] = 1.5L;
+  const Real tol = GENERATE(1e-15, 2e-20);
+  REQUIRE(std::abs(poly(root(poly, 0.5, tol, 20))) < 1e-15);
+}
+
+TEST_CASE("Rose curves with four and five petals.",
+          "[Regression][InterfaceGraph]") {
   distTol(1e-12);
   newtonTol(1e-15);
-  const int n = 5;
+  const int n = GENERATE(4, 5);
   const Real a = 0.3;
   vector<Real> parts;
   for (int i = 0; i <= n; ++i) parts.push_back(M_PI / n * i);
@@ -346,8 +394,21 @@ TEST_CASE("Rose curve with five petals.", "[Regression][InterfaceGraph]") {
       InterfaceGraphFactory::createRoseGraph<4>({0.5, 0.5}, a, 0.01, parts, n);
   auto phases = rose.approxYinSet();
   REQUIRE(phases.size() == n + 1);
-  for (int i = 0; i < n; ++i)
+  Real deviation = 0;
+  for (int i = 0; i < n; ++i) {
     REQUIRE(std::abs(phases[i].area() - M_PI * a * a / (4 * n)) < 1e-6);
+    for (const auto& petal : phases[i].getBoundaryCycles()) {
+      const Real lo = petal.domain().lo()[0], hi = petal.domain().hi()[0];
+      for (int k = 0; k <= 1000; ++k) {
+        const Point p = petal(lo + (hi - lo) * k / 1000) - Point{0.5, 0.5};
+        const Real r = norm(p);
+        const Real exact = std::abs(a * std::sin(n * std::atan2(p[1], p[0])));
+        deviation = std::max(deviation, std::min(r, std::abs(r - exact)));
+      }
+    }
+  }
+  // the cusp at the center must not be fitted as a smooth point
+  REQUIRE(deviation < 1e-4);
 }
 
 TEST_CASE("Zero-length range and self concatenation.", "[Regression][Curve]") {

@@ -28,6 +28,14 @@ class RootGeometryAuditTest(unittest.TestCase):
             (zero, "clamp_lower"))
         self.assertEqual(
             geometry.caller_parameter_action(
+                "point_location", -tolerance, zero, one, tolerance),
+            (zero, "clamp_lower"))
+        self.assertEqual(
+            geometry.caller_parameter_action(
+                "point_location", one + tolerance, zero, one, tolerance),
+            (one, "clamp_upper"))
+        self.assertEqual(
+            geometry.caller_parameter_action(
                 "point_location", Decimal("-0.2"), zero, one, tolerance),
             (None, "retry"))
         self.assertEqual(

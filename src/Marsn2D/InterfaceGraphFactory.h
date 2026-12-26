@@ -507,7 +507,10 @@ auto InterfaceGraphFactory::createRoseGraph(Point center, Real a, Real hL,
       cyclesEdgesId[i].push_back((int)edgeMarks.size());
       cyclesEdgesId[parts.size() - 1].push_back(-(int)edgeMarks.size());
       if (parts.size() == numPetal + 1 && i * 2 + j == parts.size() * 2 - 3) {
-        smoothConditions.emplace_back((int)edgeMarks.size(), 1);
+        // the tangents at the first and last marks are opposite if numPetal is
+        // even
+        if (numPetal % 2 == 1)
+          smoothConditions.emplace_back((int)edgeMarks.size(), 1);
       } else if (i * 2 + j != parts.size() * 2 - 3) {
         smoothConditions.emplace_back((int)edgeMarks.size(),
                                       (int)edgeMarks.size() + 1);
