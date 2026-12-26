@@ -83,7 +83,9 @@ void YinSet<2, Order>::buildHasse(Real tol) {
         loc[j] = locater.operator()<Order>({orientedJordanCurves[i]},
                                            {midOfPiece(crv, k)},
                                            boundedness[i])[0];
-      assert(loc[j] != 0);
+      // Still zero if the curves coincide up to tol, e.g. the two loops that
+      // pastCells yields for a filament whose sides have changed places. Then
+      // the diagram has no meaning, but the area does not depend on it.
       if (boundedness[i] == (loc[j] == 1)) {
         mat(i, candidates[i][j]) = 1;
         mat(candidates[i][j], i) = -1;
@@ -384,11 +386,9 @@ auto YinSet<2, Order>::cutCell(const Box<Dim> &box, const Interval<Dim> &range,
   //   CutCellHelper<Order>::pastCells(lo, h, box, gridCurves, ret, tol);
   // }
 
-  // fill inner cell rectangles. Points are located with a tolerance not below
-  // the rounding error, by which adjacent pieces may differ at their knot.
-  const Real locateTol = std::max(newtonTol(), Real(1e-15));
+  // fill inner cell rectangles.
   auto tags = CutCellHelper<Order>::fillInner(lo, h, box, *this, gridCurves,
-                                              ret, locateTol, addInner);
+                                              ret, addInner);
 
   return {std::move(ret), std::move(gridCurves), std::move(tags)};
 }

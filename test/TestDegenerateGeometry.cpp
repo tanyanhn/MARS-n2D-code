@@ -1,5 +1,6 @@
 // Regression tests of degenerate input: empty sets, zero lengths, coinciding
 // points. Each case failed or crashed before the code it covers was corrected.
+#include <random>
 #include <sstream>
 
 #include "InterfaceTracking/ComputeError.h"
@@ -493,25 +494,132 @@ TEST_CASE("Cut cells by a filament or gap whose sides have changed places.",
   const Real x = 0.32, d = 1e-3, e = width / 2;
   // The sides are in the wrong order for 0.36 < y < 0.52, hence throughout the
   // cell (2, 3).
-  auto band = polyline<4>({{x, 0.06},
-                           {x + d, 0.1},
-                           {x + d, 0.3},
-                           {x - e, 0.36},
-                           {x - e, 0.52},
-                           {x + d, 0.6},
-                           {x + d, 0.9},
-                           {x, 0.94},
-                           {x - d, 0.9},
-                           {x - d, 0.6},
-                           {x + e, 0.52},
-                           {x + e, 0.36},
-                           {x - d, 0.3},
-                           {x - d, 0.1},
-                           {x, 0.06}});
+  vector<Point> pts{{x, 0.06},
+                    {x + d, 0.1},
+                    {x + d, 0.3},
+                    {x - e, 0.36},
+                    {x - e, 0.52},
+                    {x + d, 0.6},
+                    {x + d, 0.9},
+                    {x, 0.94},
+                    {x - d, 0.9},
+                    {x - d, 0.6},
+                    {x + e, 0.52},
+                    {x + e, 0.36},
+                    {x - d, 0.3},
+                    {x - d, 0.1},
+                    {x, 0.06}};
+  if (GENERATE(false, true)) {  // a horizontal band
+    for (auto& p : pts) std::swap(p[0], p[1]);
+    std::reverse(pts.begin(), pts.end());
+  }
+  auto band = polyline<4>(pts);
   vector<Curve<2, 4>> loops{band};
   if (gap) loops = {createRect<4>({0.03, 0.03}, {0.97, 0.97}), band.reverse()};
   auto yinset = makeYinSet<4>(loops, 1e-12);
   REQUIRE(std::abs(cutArea(yinset, 8) - yinset.area()) < width);
+}
+
+TEST_CASE("Cut cells by a filament or gap about as thin as the tolerance.",
+          "[Regression][CutCell]") {
+  distTol(1e-11);
+  newtonTol(2e-16);
+  const bool gap = GENERATE(false, true);
+  // another boundary of the same phase in the cell (9, 19): none, across the
+  // border of the cell, inside
+  const int other = GENERATE(0, 1, 2);
+  // Widths at the left and the right border of the cell. The sides have changed
+  // places where the width is negative.
+  using Widths = std::pair<Real, Real>;
+  const auto [left, right] = GENERATE(
+      Widths{1.9e-11, 2.3e-12}, Widths{5e-12, 5e-12}, Widths{-5e-12, -5e-12},
+      Widths{-2e-11, -2e-11}, Widths{-2e-11, 2e-11}, Widths{2e-11, -2e-11},
+      Widths{-1e-6, 1e-6}, Widths{1e-6, -1e-6});
+  const int N = 32;
+  const Real a = 9.0 / N, b = 10.0 / N, y = 0.623, slope = 1.3e-5 / N;
+  const Real z = y + slope;
+  vector<Curve<2, 4>> loops{polyline<4>({{a - 0.02, y - 0.01},
+                                         {a, y},
+                                         {b, z},
+                                         {b + 0.02, z - 0.01},
+                                         {b + 0.02, z + 0.01},
+                                         {b, z + right},
+                                         {a, y + left},
+                                         {a - 0.02, y + 0.01},
+                                         {a - 0.02, y - 0.01}})};
+  const Real c = 19.0 / N;
+  if (other == 1)
+    loops.push_back(polyline<4>({{b - 0.004, c - 0.02},
+                                 {b + 0.01, c - 0.02},
+                                 {b + 0.01, c + 0.006},
+                                 {b, c + 0.002},
+                                 {b - 0.004, c},
+                                 {b - 0.004, c - 0.02}}));
+  if (other == 2)
+    loops.push_back(polyline<4>({{a + 0.01, c + 0.01},
+                                 {a + 0.015, c + 0.01},
+                                 {a + 0.015, c + 0.015},
+                                 {a + 0.01, c + 0.01}}));
+  if (gap) {
+    for (auto& loop : loops) loop = loop.reverse();
+    loops.push_back(createRect<4>({0.03, 0.03}, {0.97, 0.97}));
+  }
+  Real exact = 0;
+  for (const auto& loop : loops) exact += area(loop);
+  REQUIRE(std::abs(cutArea(makeYinSet<4>(loops, distTol()), N) - exact) < 1e-7);
+}
+
+TEST_CASE("Inner cells next to a gap whose sides have changed places.",
+          "[Regression][CutCell]") {
+  distTol(1e-12);
+  newtonTol(1e-15);
+  // The first cell without boundary is (1, 1). The segment nearest to its
+  // center is on the gap, whose sides are in the wrong order there.
+  const Real y = 0.3, d = 1e-3, e = 1e-8;
+  auto gap = polyline<4>({{0.13, y},
+                          {0.14, y + d},
+                          {0.16, y - e},
+                          {0.22, y - e},
+                          {0.26, y + d},
+                          {0.6, y},
+                          {0.26, y - d},
+                          {0.22, y + e},
+                          {0.16, y + e},
+                          {0.14, y - d},
+                          {0.13, y}});
+  vector<Curve<2, 4>> loops{createRect<4>({0.03, 0.03}, {0.97, 0.97}), gap};
+  const Real exact = area(loops[0]) + area(gap);
+  REQUIRE(area(gap) < 0);
+  REQUIRE(std::abs(cutArea(makeYinSet<4>(loops, distTol()), 8) - exact) < 1e-7);
+}
+
+TEST_CASE("Corner of a curve a few tolerances from a grid node.",
+          "[Regression][CutCell]") {
+  const Real tol = GENERATE(1e-14, 1e-12, 1e-10);
+  distTol(tol);
+  newtonTol(tol < 1e-13 ? 2e-20 : 2e-16);
+  const Real r = GENERATE(0.1, 1.0, 3.0);
+  std::mt19937 engine(1);
+  auto uniform = [&engine](Real lo, Real hi) {
+    return std::uniform_real_distribution<Real>(lo, hi)(engine);
+  };
+  for (int i = 0; i < 1000; ++i) {
+    const Real alpha = uniform(0, 2 * M_PI);
+    const Real beta = alpha + uniform(0.2, 2.9);
+    const Point tip{0.6 + r * tol * uniform(-1, 1),
+                    0.6 + r * tol * uniform(-1, 1)};
+    const Point p = tip + Point{std::cos(alpha), std::sin(alpha)} * 0.31;
+    const Point q = tip + Point{std::cos(beta), std::sin(beta)} * 0.27;
+    // no side is nearly parallel to a grid line
+    const Real angles[] = {alpha, beta, std::atan2(q[1] - p[1], q[0] - p[0])};
+    if (std::any_of(std::begin(angles), std::end(angles), [](Real angle) {
+          return std::abs(std::sin(2 * angle)) < 0.2;
+        }))
+      continue;
+    auto yinset = makeYinSet<4>({polyline<4>({tip, p, q, tip})}, tol);
+    INFO("sample " << i);
+    REQUIRE(std::abs(cutArea(yinset, 5) - yinset.area()) < 1e-9);
+  }
 }
 
 TEST_CASE("Cut cells by a curve with a nonzero first knot.",
