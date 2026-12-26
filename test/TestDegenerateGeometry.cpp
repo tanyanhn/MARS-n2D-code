@@ -4,6 +4,7 @@
 
 #include "InterfaceTracking/ComputeError.h"
 #include "Marsn2D/HLGeneratorFactory.h"
+#include "YinSet/CutCellHelper.h"
 #include "YinSet/PastingMap.h"
 #include "YinSet/PointsLocater.h"
 #include "YinSet/SegmentsIntersector.h"
@@ -198,4 +199,162 @@ TEST_CASE("Richardson error of a single grid.", "[Regression][Error]") {
   Interval<2> range{Point{0, 0}, Point{1, 1}};
   for (const auto& phase : cutCellError(layers, disk, boxes, range, true))
     for (const auto& row : phase) REQUIRE(row.empty());
+}
+
+TEST_CASE("Locate a point beside a long edge.", "[Regression][Locate]") {
+  // Both ends of the edge across q are farther from q than another boundary
+  // point on the vertical line through q.
+  auto locate = [](const vector<Curve<2, 4>>& curves, Point q) {
+    vector<OrientedJordanCurve<2, 4>> loops(curves.begin(), curves.end());
+    return PointsLocater(1e-10)(loops, {q}, true)[0];
+  };
+  REQUIRE(locate({polyline<4>({{0, 0}, {1, .9}, {1, 1}, {0, 0}})},
+                 {.5, .51}) == -1);
+  REQUIRE(locate({createRect<4>({-.1, -2}, {.1, -1}),
+                  polyline<4>({{-1, -3}, {1, 3}, {-1, 3}, {-1, -3}})},
+                 {-.05, 0}) == 1);
+}
+
+TEST_CASE("Locate a point whose root needs a second initial value.",
+          "[Regression][Locate]") {
+  newtonTol(1e-15);
+  // x = 0.9 t - 2 t^2 + 1.5 t^3 increases on [0, 1]. Starting from t = 0.5,
+  // the root of x = 0.37 is first found outside of the piece.
+  Polynomial<4, Point> poly;
+  poly[0] = Point{0, 0};
+  poly[1] = Point{0.9, 1};
+  poly[2] = Point{-2, 0};
+  poly[3] = Point{1.5, 0};
+  Curve<2, 4> crv;
+  crv.concat(poly, 1.);
+  crv.concat(polyline<4>({{0.4, 1}, {0, 1}, {0, 0}}));
+  vector<OrientedJordanCurve<2, 4>> loops{crv};
+  REQUIRE(PointsLocater(1e-12)(loops, {{0.37, 0.99}, {0.37, 0.5}}, true) ==
+          vector<int>{1, -1});
+}
+
+TEST_CASE("Locate points after a failure.", "[Regression][Locate]") {
+  PointsLocater locater(1e-10);
+  const vector<Segment<2>> bad{{Point{0, 0}, Point{1, 1}},
+                               {Point{0.5, 0}, Point{0.5, 0}}};
+  const vector<Segment<2>> square{{Point{0, 0}, Point{1, 0}},
+                                  {Point{1, 0}, Point{1, 1}},
+                                  {Point{1, 1}, Point{0, 1}},
+                                  {Point{0, 1}, Point{0, 0}}};
+  REQUIRE_THROWS_AS(locater(bad, {Point{0.2, 0.5}}, true), std::runtime_error);
+  REQUIRE(locater(square, {Point{0.2, 0.5}, Point{2, 0.5}}, true) ==
+          vector<int>{1, -1});
+}
+
+TEST_CASE("Hasse diagram of two curves touching at a point.",
+          "[Regression][Hasse]") {
+  auto outer = polyline<4>(
+      {{0, 0}, {4, 0}, {4, 4}, {3, 4}, {2, 3}, {1, 4}, {0, 4}, {0, 0}});
+  // The curves touch at (2, 3), the middle of the first piece of the hole.
+  auto hole = polyline<4>({{1, 3}, {3, 3}, {3, 1}, {1, 1}, {1, 3}});
+  auto yinset = makeYinSet<4>({outer, hole}, 1e-10);
+  REQUIRE(yinset.getBettiNumber(0) == 1);
+  REQUIRE(yinset.getBettiNumber(1) == 1);
+}
+
+TEST_CASE("Cut cells by a curve with a nonzero first knot.",
+          "[Regression][CutCell]") {
+  distTol(1e-12);
+  newtonTol(1e-15);
+  auto tail = polyline<4>({{3.5, 0.2}, {0.2, 0.2}});
+  const Real first = tail.getKnots().back();
+  auto square = createRect<4>({0.2, 0.2}, {0.7, 0.7});
+  tail.concat(square);
+  auto shifted = tail.extract(first, tail.getKnots().back(), 1e-12);
+  REQUIRE(shifted.getKnots()[0] > 1);
+  for (const auto& crv : {square, shifted}) {
+    auto [cells, boundary, tags] = makeYinSet<4>({crv}, distTol())
+                                       .cutCell(Box<2>(0, 7),
+                                                {Point{0, 0}, Point{1, 1}},
+                                                true);
+    Real sum = 0;
+    for (const auto& row : cells)
+      for (const auto& cell : row)
+        if (cell) sum += cell->area();
+    REQUIRE(std::abs(sum - 0.25) < 1e-12);
+  }
+}
+
+TEST_CASE("Monotonic pieces without a cubic term.", "[Regression][Curve]") {
+  Polynomial<4, Point> poly;  // (t, t^2 - t)
+  poly[0] = Point{0, 0};
+  poly[1] = Point{1, -1};
+  poly[2] = Point{0, 1};
+  poly[3] = Point{0, 0};
+  Curve<2, 4> crv;
+  crv.concat(poly, 1.);
+  auto [mono, dist] = crv.makeMonotonic(0);
+  REQUIRE(mono.getPolys().size() == 2);
+  REQUIRE(std::abs(dist[0] - 0.5) < 1e-15);
+
+  Polynomial<2, Real> line;  // 2 t - 1
+  line[0] = -1;
+  line[1] = 2;
+  vector<Real> rts;
+  roots(line, std::back_inserter(rts), 0);
+  REQUIRE(rts == vector<Real>{0.5});
+}
+
+TEST_CASE("Grid line across a piece with a stationary midpoint.",
+          "[Regression][CutCell]") {
+  distTol(1e-12);
+  newtonTol(1e-15);
+  // x = 0.6 + 4 (t - 0.5)^3 crosses x = 0.5 at t = 0.5 - 0.025^(1/3)
+  Polynomial<4, Point> poly;
+  poly[0] = Point{0.1, 0.1};
+  poly[1] = Point{3, 0.8};
+  poly[2] = Point{-6, 0};
+  poly[3] = Point{4, 0};
+  Curve<2, 4> crv;
+  crv.concat(poly, 1.);
+  crv.concat(polyline<4>({{1.1, 0.9}, {0.1, 0.9}, {0.1, 0.1}}));
+  vector<OrientedJordanCurve<2, 4>> loops{crv};
+  auto params = CutCellHelper<4>::intersectGridLine({0, 0}, {2, 2}, {0.5, 2},
+                                                    loops, newtonTol());
+  const Real expected = 0.5 - std::cbrt(0.025);
+  REQUIRE(std::any_of(params[0].begin(), params[0].end(), [=](Real t) {
+    return std::abs(t - expected) < 1e-12;
+  }));
+}
+
+TEST_CASE("Given second derivatives at both ends.", "[Regression][Curve]") {
+  vector<Point> pts;
+  for (Real t : {0., 0.1, 0.3, 0.6, 1.}) pts.push_back({t, t * t * t});
+  // interpolate by chord length, so only the end conditions are checked
+  const Point start{0.5, -1}, end{-2, 3};
+  auto crv = fitCurve<4>(pts, Curve<2, 4>::second, start, end);
+  const auto& knots = crv.getKnots();
+  const auto &head = crv.getPolys().front(), &tail = crv.getPolys().back();
+  const Real h = knots.back() - knots[knots.size() - 2];
+  REQUIRE(norm(head[2] * 2 - start) < 1e-12);
+  REQUIRE(norm(tail[2] * 2 + tail[3] * (6 * h) - end) < 1e-12);
+}
+
+TEST_CASE("Rose curve with five petals.", "[Regression][InterfaceGraph]") {
+  distTol(1e-12);
+  newtonTol(1e-15);
+  const int n = 5;
+  const Real a = 0.3;
+  vector<Real> parts;
+  for (int i = 0; i <= n; ++i) parts.push_back(M_PI / n * i);
+  auto rose =
+      InterfaceGraphFactory::createRoseGraph<4>({0.5, 0.5}, a, 0.01, parts, n);
+  auto phases = rose.approxYinSet();
+  REQUIRE(phases.size() == n + 1);
+  for (int i = 0; i < n; ++i)
+    REQUIRE(std::abs(phases[i].area() - M_PI * a * a / (4 * n)) < 1e-6);
+}
+
+TEST_CASE("Zero-length range and self concatenation.", "[Regression][Curve]") {
+  auto crv = polyline<4>({{0, 0}, {1, 0}, {1, 2}});
+  REQUIRE_THROWS_AS(InterfaceGraphFactory::markCurve(crv, 0.1, 0.5, 0.5),
+                    std::runtime_error);
+  crv.concat(crv);
+  REQUIRE(crv.getPolys().size() == 4);
+  REQUIRE(crv.getKnots().back() == 6);
 }

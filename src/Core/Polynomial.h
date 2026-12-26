@@ -210,7 +210,7 @@ struct _PolynomialRoots<CoefType, 2> {
   template <class Inserter>
   static Inserter roots(const Polynomial<2, CoefType> &poly, Inserter rts,
                         Real tol) {
-    *rts++ = poly[0] / poly[1];
+    if (poly[1] != 0) *rts++ = -poly[0] / poly[1];
     return rts;
   }
 };
@@ -223,6 +223,10 @@ struct _PolynomialRoots<CoefType, 3> {
     const CoefType &a = poly[2];
     const CoefType &b = poly[1];
     const CoefType &c = poly[0];
+    if (a == 0) {
+      if (b != 0) *rts++ = -c / b;
+      return rts;
+    }
     CoefType delta = b * b - 4 * a * c;
     if (delta < -tol) return rts;
     if (delta < tol) {

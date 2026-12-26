@@ -8,6 +8,10 @@ auto PointsLocater::compute(const vector<Segment<2>> &segs,
     -> vector<int> {
   vector<int> output(pts.size());
 
+  // an exception may have left them nonempty
+  backref.clear();
+  event.clear();
+  status.clear();
   // reserve space for the back references
   backref.resize(segs.size());
 
@@ -163,8 +167,9 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
             pre.dist = 0;
           continue;
         }
-        if (norm(p0[iy] - q[iy]) > pre.dist + tol &&
-            norm(p1[iy] - q[iy]) > pre.dist + tol)
+        // Both ends are on the same side of q, beyond the closest point.
+        if (std::min(p0[iy], p1[iy]) > q[iy] + pre.dist + tol ||
+            std::max(p0[iy], p1[iy]) < q[iy] - pre.dist - tol)
           continue;
 
         Closest cur;
@@ -213,30 +218,21 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
 
           brk = solve(monotonicKnotsDist[i] / 2,
                       ScalarRootAuditInitialSource::SegmentMidpoint, 0);
-          if (brk < tol || brk > monotonicKnotsDist[i] - tol) {
-            if (brk < tol && brk > -tol)
-              brk = 0;
-            else if (brk > monotonicKnotsDist[i] - tol &&
-                     brk < monotonicKnotsDist[i] + tol)
-              brk = monotonicKnotsDist[i];
-            else {
-              if (brk < -tol)
-                brk = solve(
-                    tol, ScalarRootAuditInitialSource::LowerToleranceOffset, 1);
-              else if (brk > monotonicKnotsDist[i] + tol)
-                brk = solve(monotonicKnotsDist[i] - tol,
-                            ScalarRootAuditInitialSource::UpperToleranceOffset,
-                            1);
-
-              if (brk <= tol && brk >= -tol)
-                brk = 0;
-              else if (brk >= monotonicKnotsDist[i] - tol &&
-                       brk <= monotonicKnotsDist[i] + tol)
-                brk = monotonicKnotsDist[i];
-              else
-                throw std::runtime_error("root not found");
-            }
-          }
+          const localReal len = monotonicKnotsDist[i];
+          auto onPiece = [&] { return brk >= -tol && brk <= len + tol; };
+          if (!onPiece())  // or not finite
+            brk = brk > len + tol
+                      ? solve(len - tol,
+                              ScalarRootAuditInitialSource::UpperToleranceOffset,
+                              1)
+                      : solve(tol,
+                              ScalarRootAuditInitialSource::LowerToleranceOffset,
+                              1);
+          if (!onPiece()) throw std::runtime_error("root not found");
+          if (brk < tol)
+            brk = 0;
+          else if (brk > len - tol)
+            brk = len;
         }
         auto y = poly(brk)[iy];
         cur.dist = norm(y - q[iy]);

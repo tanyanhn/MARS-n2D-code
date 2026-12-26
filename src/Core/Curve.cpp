@@ -36,6 +36,7 @@ void Curve<Dim, Order>::concat(const T_Polynomial &p, Real plen) {
 template <int Dim, int Order>
 void Curve<Dim, Order>::concat(const Curve<Dim, Order> &pp) {
   if (pp.empty()) return;
+  if (&pp == this) return concat(Curve<Dim, Order>(pp));
   if (knots.empty()) knots.push_back(0.0);
   const auto &newknots = pp.getKnots();
   const auto &newpolys = pp.getPolys();
@@ -614,10 +615,10 @@ Curve<2, 4> fitCurve(const std::vector<Vec<Real, 2>> &vertices,
       rhsy[0] = 3 * ((verts[1][1] - verts[0][1]) / (t[1] - t[0])) -
                 0.5 * start[1] * (t[1] - t[0]);
       rhsx[numPiece] = 3 * ((verts[numPiece][0] - verts[numPiece - 1][0]) /
-                            (t[numPiece] - t[numPiece - 1])) -
+                            (t[numPiece] - t[numPiece - 1])) +
                        0.5 * end[0] * (t[numPiece] - t[numPiece - 1]);
       rhsy[numPiece] = 3 * ((verts[numPiece][1] - verts[numPiece - 1][1]) /
-                            (t[numPiece] - t[numPiece - 1])) -
+                            (t[numPiece] - t[numPiece - 1])) +
                        0.5 * end[1] * (t[numPiece] - t[numPiece - 1]);
     }
     for (int k = 1; k < numPiece; ++k) {

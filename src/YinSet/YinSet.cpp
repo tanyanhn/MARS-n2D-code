@@ -52,10 +52,12 @@ void YinSet<2, Order>::buildHasse(Real tol) {
   std::vector<Interval<2>> boxes(numCurves);
   std::vector<bool> boundedness(numCurves);
   std::vector<std::vector<int>> candidates(numCurves);
+  auto midOfPiece = [](const auto &crv, std::size_t k) {
+    const auto &knots = crv.getKnots();
+    return crv.getPolys()[k]((knots[k + 1] - knots[k]) / 2);
+  };
   for (int i = 0; i < numCurves; ++i) {
-    const auto &polys = orientedJordanCurves[i].getPolys();
-    const auto &knots = orientedJordanCurves[i].getKnots();
-    somePoints[i] = polys[0]((knots[1] - knots[0]) / 2);
+    somePoints[i] = midOfPiece(orientedJordanCurves[i], 0);
     boxes[i] = boundingBox(orientedJordanCurves[i]);
     boundedness[i] = ::isBounded(orientedJordanCurves[i], tol);
   }
@@ -73,6 +75,12 @@ void YinSet<2, Order>::buildHasse(Real tol) {
     auto loc = locater.operator()<Order>({orientedJordanCurves[i]}, queries,
                                          boundedness[i]);
     for (std::size_t j = 0; j < candidates[i].size(); ++j) {
+      // The two curves may touch at the chosen point: try the other pieces.
+      const auto &crv = orientedJordanCurves[candidates[i][j]];
+      for (std::size_t k = 1; loc[j] == 0 && k < crv.getPolys().size(); ++k)
+        loc[j] = locater.operator()<Order>({orientedJordanCurves[i]},
+                                           {midOfPiece(crv, k)},
+                                           boundedness[i])[0];
       assert(loc[j] != 0);
       if (boundedness[i] == (loc[j] == 1)) {
         mat(i, candidates[i][j]) = 1;

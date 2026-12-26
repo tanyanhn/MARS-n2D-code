@@ -113,7 +113,7 @@ void OrientedJordanCurve<Dim, Order>::define(
     }
     vector<Vec<Real, Dim>> subPoints(std::next(points.begin(), pre),
                                      points.end());
-    size_t cut;
+    size_t cut = 0;  // used only if last != 0
     if (last != 0) {
       cut = this->knots.size() - 1 + subPoints.size();
       subPoints.insert(subPoints.end(), std::next(points.begin(), 1),

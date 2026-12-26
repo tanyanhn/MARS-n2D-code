@@ -235,6 +235,7 @@ auto InterfaceGraphFactory::markCurve(const Curve<DIM, Order>& crv, Real hL, Rea
     lo = crv.getKnots().front();
     hi = crv.getKnots().back();
   }
+  if (!(lo < hi)) throw std::runtime_error("markCurve: empty range.");
   auto startpoint = crv(lo);
   auto endpoint = crv(hi);
   Real knotRange = hi - lo;
@@ -495,11 +496,12 @@ auto InterfaceGraphFactory::createRoseGraph(Point center, Real a, Real hL,
     for (size_t j = 0; j < 2; ++j) {  // each petal is slitted into two parts
       EdgeMark pts;
       if (j == 0) {
-        pts = markRoseCurve(center, a, hL, {parts[i], parts[i] + halfAngle});
+        pts = markRoseCurve(center, a, hL, {parts[i], parts[i] + halfAngle},
+                            numPetal);
         YinSetId[i].push_back(i);
       } else {
         pts = markRoseCurve(center, a, hL,
-                            {parts[i + 1] - halfAngle, parts[i + 1]});
+                            {parts[i + 1] - halfAngle, parts[i + 1]}, numPetal);
       }
       edgeMarks.push_back(std::move(pts));
       cyclesEdgesId[i].push_back((int)edgeMarks.size());
@@ -547,7 +549,7 @@ auto InterfaceGraphFactory::createGraph41(Real hL)
   auto crv1 = Curve<2, 6>::load(infile);
   auto crv2 = Curve<2, 6>::load(infile);
   Real k[4];
-  infile.read((char*)k, sizeof(k) * 4UL);
+  infile.read((char*)k, sizeof(k));
   if (norm(crv1(k[0]) - crv2(k[3]), 2) > distTol() ||
       norm(crv1(k[1]) - crv2(k[2]), 2) > distTol()) {
     throw std::runtime_error("Invalid input file");

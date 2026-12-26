@@ -100,10 +100,10 @@ OPTNONE_FUNC
 
         for (int r = startRow; r <= endRow; ++r) {
           localReal row = lo + r * h;
-          auto solve = [&]() {
+          auto solve = [&](localReal initialValue, int attemptIndex) {
             if (scalarRootAuditObserver() == nullptr)
               return configuredRoot(
-                  xPoly - row, knotsDist / 2, tol, newtonMaxIter,
+                  xPoly - row, initialValue, tol, newtonMaxIter,
                   ScalarRootCallSite::GridLineSpline, 0, knotsDist);
 
             ScalarRootAuditMetadata metadata;
@@ -112,6 +112,7 @@ OPTNONE_FUNC
             metadata.segmentIndex = segmentIndex;
             metadata.coordinateIndex = k;
             metadata.discreteIndex = r;
+            metadata.attemptIndex = attemptIndex;
             metadata.domainSource =
                 ScalarRootAuditDomainSource::MonotonicCurvePiece;
             metadata.initialSource =
@@ -123,10 +124,15 @@ OPTNONE_FUNC
               metadata.auxiliaryCoefficients.push_back(
                   static_cast<long double>(auxiliaryPoly[degree]));
             return configuredRoot(
-                xPoly - row, knotsDist / 2, tol, newtonMaxIter,
+                xPoly - row, initialValue, tol, newtonMaxIter,
                 ScalarRootCallSite::GridLineSpline, 0, knotsDist, &metadata);
           };
-          auto intersection = solve();
+          auto intersection = solve(knotsDist / 2, 0);
+          // not finite if the derivative vanishes at the initial value
+          if (!std::isfinite(intersection))
+            intersection = solve(knotsDist / 4, 1);
+          if (!std::isfinite(intersection))
+            throw std::runtime_error("intersectGridLine: root not found");
           if (intersection > 0 && intersection < knotsDist) {
             intersectionsForCurve.insert(intersection + knotStart);
             // auto p = xPoly(intersection);
@@ -139,7 +145,9 @@ OPTNONE_FUNC
         Polynomial<Order, localReal> xPoly(getComp(polys[i], k));
         Polynomial<Order, localReal> auxiliaryPoly(getComp(polys[i], 1 - k));
         intersect(curveIndex, i, k, lo[k], xPoly, auxiliaryPoly, h[k],
-                  monotonicCrv.getKnots()[i], monotonicKnotsDist[i],
+                  // makeMonotonic counts the parameter from 0
+                  jordanCrv.getKnots().front() + monotonicCrv.getKnots()[i],
+                  monotonicKnotsDist[i],
                   intersectionsForCurve, newtonMaxIter());
       }
     }
