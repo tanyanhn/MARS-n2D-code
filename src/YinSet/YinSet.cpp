@@ -160,7 +160,8 @@ bool equal(const Curve<2, 2> &lhs, const Curve<2, 2> &rhs, Real tol) {
   std::size_t k1 = findTopmostIdx(lhs);
   std::size_t k2 = findTopmostIdx(rhs);
   for (std::size_t i = 0; i < N; ++i) {
-    if (vCmp(lhs.getPolys()[k1][0], rhs.getPolys()[k2][0]) != 0) return false;
+    if (vCmp.compare(lhs.getPolys()[k1][0], rhs.getPolys()[k2][0]) != 0)
+      return false;
     k1 = (k1 + 1) % N;
     k2 = (k2 + 1) % N;
   }

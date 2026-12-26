@@ -235,7 +235,7 @@ TEST_CASE("Graph 4.1, Deformation T = 2, Order = 6",
           "[Graph41][Deformation][T2][Order6]") {
   trackInterfaceTest("Graph41DeformationT2Order6");
 }
-TEST_CASE("Graph 4.1, Deformation T = 4, Order = 8",
+TEST_CASE("Graph 4.1, Deformation T = 2, Order = 8",
           "[Graph41][Deformation][T2][Order8]") {
   trackInterfaceTest("Graph41DeformationT2Order8");
 }
@@ -298,7 +298,7 @@ TEST_CASE("Raccoon, Deformation T = 2, Order = 6",
           "[Raccoon][Deformation][T2][Order6]") {
   trackInterfaceTest("Raccoon22DeformationT2Order6");
 }
-TEST_CASE("Raccoon, Deformation T = 4, Order = 8",
+TEST_CASE("Raccoon, Deformation T = 2, Order = 8",
           "[Raccoon][Deformation][T2][Order8]") {
   trackInterfaceTest("Raccoon22DeformationT2Order8");
 }

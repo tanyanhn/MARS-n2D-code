@@ -439,6 +439,7 @@ void MARSn2D<Order, VelocityField>::timeStep(const VelocityField<DIM> &v,
     //              notaKnotLocation);
 
 #ifndef NDEBUG
+    updateHL(curv, marks, hL);
     if (!checkMarks(marks, hL)) {
       std::cout << "Marks are not valid.\n";
       exit(1);
@@ -469,8 +470,11 @@ bool MARSn2D<Order, VelocityField>::checkMarks(const EdgeMark &marks,
   for (size_t i = 0; i < numEdge; i++) {
     Real length = norm(marks[i + 1] - marks[i]);
     Real upBound = std::max(hL[i], hL[i + 1]);
-    Real loBound = std::min(hL[i], hL[i + 1]);
-    if (length < rTiny_ * loBound) {
+    Real loBound = rTiny_ * std::min(hL[i], hL[i + 1]);
+    // Both marks of a single edge are vertices of the interface graph, which
+    // are never removed, so the flow may bring them closer than rTiny_ * hL.
+    if (numEdge == 1) loBound = distTol();
+    if (length < loBound) {
       std::cout << "Edge " << i << " is too short.\n";
       return false;
     }

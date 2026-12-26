@@ -22,6 +22,13 @@ struct CutCellHelper {
       const std::vector<OrientedJordanCurve<2, Order>> &orientedJordanCurves,
       Real tol);
 
+  // Keep one of the intersections of a closed curve whose parameters differ by
+  // less than tol. They describe the same point, e.g. where the curve is
+  // tangent to a grid line. Splitting the curve at each of them would yield a
+  // tiny piece, which pastCells would take for a closed loop.
+  static void mergeIntersections(const Crv &crv, set<Real> &intersections,
+                                 Real tol);
+
   // partition the curves to vector<vector<<Curve<Dim, Order>>>
   static auto splitCurves(
       rVec lo, rVec h, std::vector<set<Real>> &intersections,
@@ -136,9 +143,29 @@ OPTNONE_FUNC
                   intersectionsForCurve, newtonMaxIter());
       }
     }
+    // pastCells compares endpoints with the same tolerance.
+    mergeIntersections(jordanCrv, intersectionsForCurve, distTol() / 2);
   }
 
   return intersections;
+}
+
+template <int Order>
+void CutCellHelper<Order>::mergeIntersections(const Crv &crv,
+                                              set<Real> &intersections,
+                                              Real tol) {
+  for (auto it = intersections.begin(); it != intersections.end(); ++it) {
+    auto next = std::next(it);
+    while (next != intersections.end() && *next - *it < tol)
+      next = intersections.erase(next);
+  }
+  // The curve is closed, so its first and last parameters are the same point.
+  if (intersections.size() > 1) {
+    const auto &knots = crv.getKnots();
+    auto last = std::prev(intersections.end());
+    if ((*intersections.begin() - knots.front()) + (knots.back() - *last) < tol)
+      intersections.erase(last);
+  }
 }
 
 template <int Order>

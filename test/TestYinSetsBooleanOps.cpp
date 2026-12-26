@@ -33,3 +33,18 @@ void TestYinSetsBooleanOps::doTest(const string &name1, const string &name2,
   }
   CPPUNIT_ASSERT(ys3.equal(ys4, tol));
 }
+
+void TestYinSetsBooleanOps::testEqual() {
+  const Real tol = 1e-10;
+  auto rect = [tol](const rVec &lo, const rVec &hi) {
+    std::vector<OrientedJordanCurve<2, 2>> curves{
+        OrientedJordanCurve<2, 2>(createRect<2>(lo, hi))};
+    return YinSet<2, 2>(SegmentedRealizableSpadjor<2>(curves), tol);
+  };
+  auto unitSquare = rect({0, 0}, {1, 1});
+  auto upperHalf = rect({0, 0.5}, {1, 1});
+  CPPUNIT_ASSERT(unitSquare.equal(unitSquare, tol));
+  // Same topmost vertex and number of vertices, different sets.
+  CPPUNIT_ASSERT(!unitSquare.equal(upperHalf, tol));
+  CPPUNIT_ASSERT(!upperHalf.equal(unitSquare, tol));
+}

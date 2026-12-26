@@ -436,6 +436,15 @@ TEST_CASE("Rose Curve.", "[InterfaceGraph][RoseCurve][CutCell][1]") {
         // yinSets[i].dump(of);
       }
 
+      // Each petal meets a cell in at most one simply connected region.
+      if (i < yinSets.size() - 1) {
+        loop_box_2(box, i0, i1) {
+          if (!res[i0][i1]) continue;
+          REQUIRE(res[i0][i1]->getBettiNumber(0) == 1);
+          REQUIRE(res[i0][i1]->getBettiNumber(1) == 0);
+        }
+      }
+
       INFO("Integral Area and length.");
       Real totalArea = 0;
       // Real length = 0;
@@ -465,4 +474,18 @@ TEST_CASE("Rose Curve.", "[InterfaceGraph][RoseCurve][CutCell][1]") {
       // REQUIRE(std::fabs(lengthError) < distTol() / exactLength);
     }
   }
+}
+
+TEST_CASE("Smooth pair must share an endpoint.",
+          "[InterfaceGraph][partitionEdgeSet]") {
+  auto build = [](Real y) {
+    vector<EdgeMark> edges{{Point{0.0, 0.0}, Point{1.0, 0.0}},
+                           {Point{1.0, y}, Point{2.0, y}}};
+    vector<std::pair<int, int>> smoothConditions{{1, 2}};
+    InterfaceGraph graph(std::move(edges), smoothConditions);
+  };
+  REQUIRE_NOTHROW(build(0.0));
+  // The gap must be detected on either side of the end of edge 1.
+  REQUIRE_THROWS_AS(build(-0.5), std::runtime_error);
+  REQUIRE_THROWS_AS(build(0.5), std::runtime_error);
 }

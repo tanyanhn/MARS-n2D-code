@@ -49,7 +49,7 @@ void InterfaceGraph::partitionEdgeSet(
   unordered_map<int, int> prevSmoothPairs;
   unordered_map<int, int> postSmoothPairs;
   for (const auto& [pre, pos] : smoothConditions) {
-    if (vCmp(edges[pre - 1].back(), edges[pos - 1].front()) != 0) {
+    if (vCmp.compare(edges[pre - 1].back(), edges[pos - 1].front()) != 0) {
       throw std::runtime_error("SmoothCondition is not continue.");
     }
     prevSmoothPairs[pre - 1] = pos - 1;

@@ -75,6 +75,8 @@ public:
 	   "data/panda-mickey-1.answer.dat");
   }
 
+  void testEqual();
+
   CPPUNIT_TEST_SUITE(TestYinSetsBooleanOps);
   CPPUNIT_TEST(test1);
   CPPUNIT_TEST(test2);
@@ -87,6 +89,7 @@ public:
   CPPUNIT_TEST(test101);
   CPPUNIT_TEST(test102);
   CPPUNIT_TEST(test103);
+  CPPUNIT_TEST(testEqual);
   CPPUNIT_TEST_SUITE_END();
   
 };

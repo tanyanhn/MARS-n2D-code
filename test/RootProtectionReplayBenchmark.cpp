@@ -72,20 +72,41 @@ bool supportedCallSite(const std::string& name) {
   return name == "grid_line_spline" || name == "point_location";
 }
 
+std::size_t columnIndex(const std::vector<std::string>& header,
+                        const std::string& name) {
+  const auto it = std::find(header.begin(), header.end(), name);
+  if (it == header.end())
+    throw std::runtime_error("audit CSV has no column: " + name);
+  return static_cast<std::size_t>(it - header.begin());
+}
+
 std::vector<ReplayCase> loadCases(const std::string& path) {
   std::ifstream input(path);
   if (!input) throw std::runtime_error("cannot open audit CSV: " + path);
 
   std::string line;
   std::getline(input, line);
+  const auto header = parseCsvLine(line);
+  const std::size_t callSiteColumn = columnIndex(header, "call_site");
+  const std::size_t countColumn = columnIndex(header, "coefficient_count");
+  const std::size_t coefficientsColumn = columnIndex(header, "coefficients");
+  const std::size_t toleranceColumn = columnIndex(header, "residual_tolerance");
+  const std::size_t iterationsColumn = columnIndex(header, "max_iterations");
+  const std::size_t lowerColumn = columnIndex(header, "lower_bound");
+  const std::size_t upperColumn = columnIndex(header, "upper_bound");
+  const std::size_t legacyColumn = columnIndex(header, "legacy_x");
+
   std::vector<ReplayCase> cases;
   while (std::getline(input, line)) {
     const auto fields = parseCsvLine(line);
-    if (fields.size() < 12 || fields[2] != "4" || !supportedCallSite(fields[1]))
+    if (fields.size() != header.size() || fields[countColumn] != "4" ||
+        !supportedCallSite(fields[callSiteColumn]))
       continue;
-    cases.push_back(ReplayCase{parsePolynomial(fields[3]), std::stod(fields[5]),
-                               std::stoi(fields[6]), std::stod(fields[8]),
-                               std::stod(fields[9]), std::stod(fields[11])});
+    cases.push_back(ReplayCase{
+        parsePolynomial(fields[coefficientsColumn]),
+        std::stod(fields[toleranceColumn]),
+        std::stoi(fields[iterationsColumn]), std::stod(fields[lowerColumn]),
+        std::stod(fields[upperColumn]), std::stod(fields[legacyColumn])});
   }
   if (cases.empty())
     throw std::runtime_error("audit CSV contains no supported replay cases");
