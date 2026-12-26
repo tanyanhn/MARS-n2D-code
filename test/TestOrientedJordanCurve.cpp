@@ -250,7 +250,7 @@ bool TestOrientedJordanCurve::testRectangle(const string& input, const Real tol,
   // verify polys
   for (size_t i = 0; i != polys.size(); i++) {
     auto dd_poly = polys[i].der().der();
-    if (pt_cmp(dd_poly[0], {0.0, 0.0}) != 0) {
+    if (pt_cmp.compare(dd_poly[0], {0.0, 0.0}) != 0) {
       message = "Wrong spline.";
       return false;
     }

@@ -253,6 +253,21 @@ inline CoefType root(const Polynomial<Order, CoefType> &poly, Real x0, Real tol,
   return fzero(poly, q, x0, maxIter, tol);
 }
 
+// The root of poly = value on [0, len], on which poly is monotonic and takes
+// the value.
+template <class CoefType, int Order>
+inline CoefType bisectMonotonic(const Polynomial<Order, CoefType> &poly,
+                                CoefType value, CoefType len) {
+  const bool increasing = poly(0) < poly(len);
+  CoefType left = 0, right = len;
+  for (int i = 0; i < 100; ++i) {
+    const CoefType mid = (left + right) / 2;
+    if (mid <= left || mid >= right) break;
+    ((poly(mid) < value) == increasing ? left : right) = mid;
+  }
+  return (left + right) / 2;
+}
+
 template <class CoefType, int Order>
 inline CoefType auditedRoot(const Polynomial<Order, CoefType> &poly, Real x0,
                             Real tol, int maxIter, ScalarRootCallSite callSite,

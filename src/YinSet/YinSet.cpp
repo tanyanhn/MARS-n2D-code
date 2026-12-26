@@ -58,7 +58,9 @@ void YinSet<2, Order>::buildHasse(Real tol) {
   };
   for (int i = 0; i < numCurves; ++i) {
     somePoints[i] = midOfPiece(orientedJordanCurves[i], 0);
-    boxes[i] = boundingBox(orientedJordanCurves[i]);
+    // cut at the extrema first, since boundingBox only covers the knots
+    if (numCurves > 1)
+      boxes[i] = boundingBox(orientedJordanCurves[i].makeMonotonic(0).first);
     boundedness[i] = ::isBounded(orientedJordanCurves[i], tol);
   }
   for (int i = 0; i < numCurves - 1; ++i) {

@@ -228,7 +228,9 @@ PointsLocater::operator()(const vector<OrientedJordanCurve<DIM, Order>> &ys,
                       : solve(tol,
                               ScalarRootAuditInitialSource::LowerToleranceOffset,
                               1);
-          if (!onPiece()) throw std::runtime_error("root not found");
+          // Newton's method may fail to converge, but the piece has a root.
+          if (!onPiece() || std::abs(xPoly(brk) - x) > distTol() / 4)
+            brk = bisectMonotonic(xPoly, x, len);
           if (brk < tol)
             brk = 0;
           else if (brk > len - tol)

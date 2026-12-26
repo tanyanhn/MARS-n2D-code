@@ -58,7 +58,7 @@ struct Simplex {
       if (*lIt != *rIt) return false;
       ++lIt, ++rIt;
     }
-    return true;
+    return lIt == lend && rIt == rend;
   }
 
   // visualization

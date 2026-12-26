@@ -145,6 +145,9 @@ void PastingMap<Order, Num, Selector>::addCellEdge(T_Crv&& newEdgeIn, Num start,
     Real tContact = std::numeric_limits<Num>::max();
     for (auto& [rhsId, pair] : endPoints) {
       auto& [rhsStart, rhsEnd] = pair;
+      // the two pieces touch on the boundary of the cell, but do not cross
+      if (std::fabs(start - rhsStart) < tol || std::fabs(end - rhsEnd) < tol)
+        continue;
       bool leftS = inCellLeft(rhsStart);
       bool leftE = inCellLeft(rhsEnd);
       if ((leftS && leftE) || (!leftS && !leftE)) continue;

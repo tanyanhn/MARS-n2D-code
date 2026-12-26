@@ -50,7 +50,7 @@ def caller_parameter_action(call_site, parameter, lower, upper, tolerance,
             return lower, "clamp_lower"
         if upper_threshold < parameter <= upper + tolerance:
             return upper, "clamp_upper"
-        return None, "retry" if attempt_index == 0 else "throw"
+        return None, "retry" if attempt_index == 0 else "bisect"
     return parameter, "interior"
 
 

@@ -95,7 +95,8 @@ InterfaceGraphFactory::markRoseCurve(Point center, Real a, Real hL, rVec range,
   // |x'(\theta)| \leq 4 a
   // \sqrt{(x(\theta1) - x(\theta2))^2 + (y(\theta1) - y(\theta2))^2} \leq 4
   // \sqrt{2} a \Delta \theta.
-  Real stepAngle = hL / a / 4 / sqrt(2);
+  // The speed is at most a * numPetal, which is larger for numPetal > 5.
+  Real stepAngle = std::min(hL / a / 4 / sqrt(2), hL / a / numPetal);
   int step = std::ceil((range[1] - range[0]) / stepAngle);
   stepAngle = (range[1] - range[0]) / step;
   auto eValue = [a, center, range, numPetal](Real angle) {
@@ -482,7 +483,10 @@ auto InterfaceGraphFactory::createRoseGraph(Point center, Real a, Real hL,
     -> approxInterfaceGraph<Order> {
   vector<EdgeMark> edgeMarks;
   vector<SmoothnessIndicator> smoothConditions;
-  vector<vector<EdgeIndex>> cyclesEdgesId(parts.size());
+  // The petals touch at the center, so the boundary of the outer phase has one
+  // cycle for each petal.
+  const size_t numParts = parts.size() - 1;
+  vector<vector<EdgeIndex>> cyclesEdgesId(2 * numParts);
   vector<vector<size_t>> YinSetId(parts.size());
 
   // r = a sin(n \theta)
@@ -505,7 +509,6 @@ auto InterfaceGraphFactory::createRoseGraph(Point center, Real a, Real hL,
       }
       edgeMarks.push_back(std::move(pts));
       cyclesEdgesId[i].push_back((int)edgeMarks.size());
-      cyclesEdgesId[parts.size() - 1].push_back(-(int)edgeMarks.size());
       if (parts.size() == numPetal + 1 && i * 2 + j == parts.size() * 2 - 3) {
         // the tangents at the first and last marks are opposite if numPetal is
         // even
@@ -516,10 +519,10 @@ auto InterfaceGraphFactory::createRoseGraph(Point center, Real a, Real hL,
                                       (int)edgeMarks.size() + 1);
       }
     }
+    const int last = (int)edgeMarks.size();
+    cyclesEdgesId[numParts + i] = {-last, -(last - 1)};
+    YinSetId[numParts].push_back(numParts + i);
   }
-  std::reverse(cyclesEdgesId[parts.size() - 1].begin(),
-               cyclesEdgesId[parts.size() - 1].end());
-  YinSetId[parts.size() - 1].push_back(parts.size() - 1);
 
   return approxInterfaceGraph<Order>(std::move(edgeMarks), smoothConditions,
                                      std::move(cyclesEdgesId),

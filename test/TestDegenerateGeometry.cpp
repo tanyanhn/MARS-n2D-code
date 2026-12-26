@@ -25,6 +25,29 @@ YinSet<2, Order> makeYinSet(const vector<Curve<2, Order>>& curves, Real tol) {
   vector<OrientedJordanCurve<2, Order>> loops(curves.begin(), curves.end());
   return YinSet<2, Order>(SegmentedRealizableSpadjor<Order>(loops), tol);
 }
+
+// Total area of the intersections with the N * N cells of the unit square.
+Real cutArea(const YinSet<2, 4>& yinset, int N) {
+  auto cells = std::get<0>(yinset.cutCell(
+      Box<2>(0, N - 1), Interval<2>{Point{0, 0}, Point{1, 1}}, true));
+  Real total = 0;
+  for (const auto& column : cells)
+    for (const auto& cell : column)
+      if (cell) total += cell->area();
+  return total;
+}
+
+// Restores the parameters of the root finding.
+struct RootParameters {
+  Real tol = newtonTol();
+  int maxIter = newtonMaxIter();
+  ScalarRootStrategy strategy = scalarRootStrategy();
+  ~RootParameters() {
+    newtonTol(tol);
+    newtonMaxIter(maxIter);
+    setScalarRootStrategy(strategy);
+  }
+};
 }  // namespace
 
 TEST_CASE("Exact extraction up to a knot has no zero-length piece.",
@@ -104,6 +127,8 @@ TEST_CASE("Kinks of an empty complex.", "[Regression][SimplicialComplex]") {
   REQUIRE(!kinks.contain(Sim{std::initializer_list<int>{3, 4}}));
   REQUIRE(kinks.erase(vertex) == 1);
   REQUIRE(!kinks.contain(vertex));
+  REQUIRE(vertex == Sim{std::initializer_list<int>{3}});
+  REQUIRE(!(vertex == Sim{std::initializer_list<int>{3, 4}}));
 }
 
 TEST_CASE("Locate a point by a Jordan curve.", "[Regression][Locate]") {
@@ -150,6 +175,26 @@ TEST_CASE("Hasse diagram of a curve with a nonzero first knot.",
   auto yinset = makeYinSet<4>({outer, hole}, 1e-10);
   REQUIRE(yinset.getBettiNumber(0) == 1);
   REQUIRE(yinset.getBettiNumber(1) == 1);
+}
+
+TEST_CASE("Hasse diagram of a curve beyond its knots.",
+          "[Regression][Hasse]") {
+  // x = 4 t (1 - t), y = t encloses the hole, but both knots have x = 0
+  Polynomial<4, Point> poly;
+  poly[0] = Point{0, 0};
+  poly[1] = Point{4, 1};
+  poly[2] = Point{-4, 0};
+  poly[3] = Point{0, 0};
+  Curve<2, 4> outer;
+  outer.concat(poly, 1.);
+  outer.concat(polyline<4>({{0, 1}, {0, 0}}));
+  auto hole = createRect<4>({0.2, 0.4}, {0.4, 0.6}).reverse();
+  for (const auto& curves : {vector<Curve<2, 4>>{outer, hole}, {hole, outer}}) {
+    auto yinset = makeYinSet<4>(curves, 1e-10);
+    REQUIRE(yinset.isBounded());
+    REQUIRE(yinset.getBettiNumber(0) == 1);
+    REQUIRE(yinset.getBettiNumber(1) == 1);
+  }
 }
 
 TEST_CASE("Cell with a tiny hole.", "[Regression][CutCell]") {
@@ -217,7 +262,11 @@ TEST_CASE("Locate a point beside a long edge.", "[Regression][Locate]") {
 
 TEST_CASE("Locate a point whose root needs a second initial value.",
           "[Regression][Locate]") {
+  RootParameters guard;
+  setScalarRootStrategy(ScalarRootStrategy::LegacyNewton);
   newtonTol(1e-15);
+  // With one iteration, the first result is outside of the piece.
+  newtonMaxIter(GENERATE(1, 20));
   // x = 0.9 t - 2 t^2 + 1.5 t^3 increases on [0, 1]. Starting from t = 0.5,
   // the root of x = 0.37 is first found outside of the piece.
   Polynomial<4, Point> poly;
@@ -300,6 +349,42 @@ TEST_CASE("Monotonic pieces without a cubic term.", "[Regression][Curve]") {
   REQUIRE(rts == vector<Real>{0.5});
 }
 
+TEST_CASE("Locate a point whose root is not reached by Newton's method.",
+          "[Regression][Locate]") {
+  RootParameters guard;
+  setScalarRootStrategy(ScalarRootStrategy::LegacyNewton);
+  newtonTol(1e-15);
+  newtonMaxIter(5);
+  distTol(1e-12);
+  // x = t^3 + 1e-10 t: the steps from t = 0.5 reduce t by about one third.
+  Polynomial<4, Point> poly;
+  poly[0] = Point{0, 0};
+  poly[1] = Point{1e-10, 1};
+  poly[2] = Point{0, 0};
+  poly[3] = Point{1, 0};
+  Curve<2, 4> crv;
+  crv.concat(poly, 1.);
+  crv.concat(polyline<4>({{1 + 1e-10, 1}, {0, 1}, {0, 0}}));
+  vector<OrientedJordanCurve<2, 4>> loops{crv};
+  // the boundary is at y = 0.01 for x = 1e-6
+  REQUIRE(PointsLocater(1e-12)(loops, {{1e-6, 0.011}, {1e-6, 0.009}}, true) ==
+          vector<int>{1, -1});
+}
+
+TEST_CASE("Monotonic pieces at a multiple root of the derivative.",
+          "[Regression][Curve]") {
+  Polynomial<4, Point> poly;
+  poly[0] = Point{0.1, 0.1};
+  poly[1] = Point{3, 0.8};
+  poly[2] = Point{-6, 0};
+  poly[3] = Point{4, 0};
+  Curve<2, 4> crv;
+  crv.concat(poly, 1.);
+  const auto& [monotonic, lengths] = crv.makeMonotonic(0);
+  REQUIRE(lengths.size() == 2);
+  for (auto length : lengths) REQUIRE(length == 0.5);
+}
+
 TEST_CASE("Grid line across a piece with a stationary midpoint.",
           "[Regression][CutCell]") {
   distTol(1e-12);
@@ -347,6 +432,8 @@ TEST_CASE("Grid line across a piece on which Newton's method is slow.",
   Curve<2, 4> crv;
   crv.concat(poly, 1.);
   crv.concat(polyline<4>({{0.4, 1}, {0, 1}, {0, 0}}));
+  RootParameters guard;
+  setScalarRootStrategy(ScalarRootStrategy::LegacyNewton);
   distTol(1e-12);
   const Real tol = GENERATE(1e-15, 2e-20);
   // a single iteration does not suffice, the root is found by bisection
@@ -360,8 +447,6 @@ TEST_CASE("Grid line across a piece on which Newton's method is slow.",
   YinSet<2, 4> region(std::move(loops), distTol());
   auto cells = std::get<0>(
       region.cutCell(Box<2>(0, 3), Interval<2>(lo, lo + h * 4), false));
-  newtonMaxIter(20);
-  newtonTol(1e-15);
   REQUIRE(std::any_of(params[0].begin(), params[0].end(), [&](Real t) {
     return t < 1 && std::abs(crv(t)[0] - 0.37) < 1e-12;
   }));
@@ -370,6 +455,33 @@ TEST_CASE("Grid line across a piece on which Newton's method is slow.",
     for (const auto& cell : column)
       if (cell) total += cell->area();
   REQUIRE(std::abs(total - (0.9 / 2 - 2. / 3 + 1.5 / 4)) < 1e-10);
+}
+
+TEST_CASE("Grid line with a residual close to the tolerance.",
+          "[Regression][CutCell]") {
+  RootParameters guard;
+  setScalarRootStrategy(ScalarRootStrategy::LegacyNewton);
+  distTol(1e-12);
+  newtonTol(1e-15);
+  newtonMaxIter(1);
+  // x = 0.125 + t^2: one step from t = 0.5 leaves a residual of 6.4e-13.
+  Polynomial<4, Point> poly;
+  poly[0] = Point{0.125, 0.25};
+  poly[1] = Point{0, 0.5};
+  poly[2] = Point{1, 0};
+  poly[3] = Point{0, 0};
+  Curve<2, 4> crv;
+  crv.concat(poly, 1.);
+  crv.concat(polyline<4>({{1.125, 0.75}, {0.125, 0.75}, {0.125, 0.25}}));
+  auto region = makeYinSet<4>({crv}, distTol());
+  const Point lo{0, 0}, h{0.3750008, 1};
+  auto cells = std::get<0>(
+      region.cutCell(Box<2>(0, 3), Interval<2>(lo, lo + h * 4), false));
+  Real total = 0;
+  for (const auto& column : cells)
+    for (const auto& cell : column)
+      if (cell) total += cell->area();
+  REQUIRE(std::abs(total - region.area()) < 1e-11);
 }
 
 TEST_CASE("Newton's method after a backtracking step.", "[Regression][Root]") {
@@ -409,6 +521,49 @@ TEST_CASE("Rose curves with four and five petals.",
   }
   // the cusp at the center must not be fitted as a smooth point
   REQUIRE(deviation < 1e-4);
+}
+
+TEST_CASE("Outer phase of rose curves.", "[Regression][InterfaceGraph]") {
+  distTol(1e-12);
+  newtonTol(1e-15);
+  const int n = GENERATE(3, 4, 5, 6, 7);
+  // the center is a grid node, or lies inside of a cell
+  const Real center = GENERATE(0.5, 0.5123);
+  vector<Real> parts;
+  for (int i = 0; i <= n; ++i) parts.push_back(M_PI / n * i);
+  auto outer = InterfaceGraphFactory::createRoseGraph<4>(
+                   {center, center}, 0.3, 0.01, parts, n)
+                   .approxYinSet()
+                   .back();
+  REQUIRE(outer.getBoundaryCycles().size() == n);
+  for (int N : {8, 32})
+    REQUIRE(std::abs(cutArea(outer, N) - 1 - outer.area()) < 1e-12);
+}
+
+TEST_CASE("Two corners of a phase at a grid node.", "[Regression][CutCell]") {
+  distTol(1e-12);
+  newtonTol(1e-15);
+  // three triangles removed from the plane meet at the node (0.5, 0.5); two of
+  // them lie in the same cell
+  vector<Curve<2, 4>> holes{
+      polyline<4>({{.5, .5}, {.8, .56}, {.8, .65}, {.5, .5}}).reverse(),
+      polyline<4>({{.5, .5}, {.65, .8}, {.56, .8}, {.5, .5}}).reverse(),
+      polyline<4>({{.5, .5}, {.2, .35}, {.35, .2}, {.5, .5}}).reverse()};
+  // the result must not depend on the order in which the pieces are pasted
+  if (GENERATE(false, true)) std::swap(holes[0], holes[1]);
+  auto region = makeYinSet<4>(holes, distTol());
+  REQUIRE(std::abs(cutArea(region, 4) - 1 - region.area()) < 1e-12);
+}
+
+TEST_CASE("Distance of the marks on a rose curve.",
+          "[Regression][InterfaceGraph]") {
+  const int n = GENERATE(3, 5, 16, 19);
+  const Real hL = GENERATE(0.5, 0.35, 0.1);
+  auto rose = InterfaceGraphFactory::createRoseGraph<4>(
+      {0, 0}, 1, hL, {0, M_PI / n, 2 * M_PI / n}, n);
+  for (auto [edge, marks] : rose.accessEdges())
+    for (size_t i = 1; i < marks->size(); ++i)
+      REQUIRE(norm((*marks)[i] - (*marks)[i - 1]) <= hL + 1e-12);
 }
 
 TEST_CASE("Zero-length range and self concatenation.", "[Regression][Curve]") {

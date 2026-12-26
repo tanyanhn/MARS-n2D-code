@@ -78,7 +78,7 @@ class Segment {
   /**
    */
   friend std::ostream &operator<<(std::ostream &os, const Segment<Dim> &w) {
-    os << w.p1 << "_" << w.p2;
+    os << w.p[0] << "_" << w.p[1];
     return os;
   }
 };

@@ -41,7 +41,7 @@ class RootGeometryAuditTest(unittest.TestCase):
         self.assertEqual(
             geometry.caller_parameter_action(
                 "point_location", Decimal("-0.2"), zero, one, tolerance, 1),
-            (None, "throw"))
+            (None, "bisect"))
 
     def test_point_relation_reproduces_local_normal_sign(self):
         coefficients = [Decimal("-0.5"), Decimal(1)]

@@ -143,8 +143,10 @@ Curve<Dim, Order>::extract(Real lo, Real hi, Real tol, bool exact) const {
   res.polys[0] = polys[ihead].translate(lo - knots[ihead]);
 
   // range [ihead+1, itail]
-  std::copy(&knots[ihead + 1], &knots[itail + 1], &(res.knots[1]));
-  std::copy(&polys[ihead + 1], &polys[itail + 1], &(res.polys[1]));
+  std::copy(knots.begin() + ihead + 1, knots.begin() + itail + 1,
+            res.knots.begin() + 1);
+  std::copy(polys.begin() + ihead + 1, polys.begin() + itail + 1,
+            res.polys.begin() + 1);
   // mark the tail
   res.knots.back() = hi;
 
@@ -216,7 +218,7 @@ Curve<Dim, Order>::makeMonotonic(Real tol) const {
     std::sort(ex.begin(), tbr1);
     ex.erase(std::unique(
                  ex.begin(), tbr1,
-                 [&tol](const Real &a, const Real &b) { return b - a < tol; }),
+                 [&tol](const Real &a, const Real &b) { return b - a <= tol; }),
              ex.end());
 
     if (!ex.empty()) {

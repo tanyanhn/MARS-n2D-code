@@ -126,26 +126,18 @@ OPTNONE_FUNC
                 xPoly - row, initialValue, tol, newtonMaxIter,
                 ScalarRootCallSite::GridLineSpline, 0, knotsDist, &metadata);
           };
-          // row lies between p0 and p1, hence the piece contains a root.
-          auto bisect = [&] {
-            localReal left = 0, right = knotsDist;
-            for (int i = 0; i < 100; ++i) {
-              localReal mid = (left + right) / 2;
-              if (mid <= left || mid >= right) break;
-              ((xPoly(mid) < row) != swapped ? left : right) = mid;
-            }
-            return (left + right) / 2;
-          };
           localReal intersection = solve(knotsDist / 2);
+          // row lies between p0 and p1, hence the piece contains a root, but
           // Newton's method may fail to converge; its result is not finite if
           // the derivative vanishes at the initial value. A root outside of the
           // piece is dropped only if row is so close to p0 or p1 that it may
-          // have left the piece by rounding.
+          // have left the piece by rounding. The residual must be well below
+          // the distance distTol() / 2 allowed by pastCells.
           if (!std::isfinite(intersection) ||
-              std::abs(xPoly(intersection) - row) > distTol() ||
+              std::abs(xPoly(intersection) - row) > distTol() / 4 ||
               ((intersection <= 0 || intersection >= knotsDist) &&
                std::min(row - p0, p1 - row) > distTol()))
-            intersection = bisect();
+            intersection = bisectMonotonic(xPoly, row, knotsDist);
           if (intersection > 0 && intersection < knotsDist) {
             intersectionsForCurve.insert(intersection + knotStart);
             // auto p = xPoly(intersection);
